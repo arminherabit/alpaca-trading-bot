@@ -45,6 +45,42 @@ function Get-VIXLevel {
     return $null
 }
 
+# Prior completed VIX DAILY close (VIX panic filter, Opus AGSW). Same Yahoo
+# source as Get-VIXLevel. Today's (still forming) session bar is excluded, so
+# this is the last official close before today. Any failure -> $null, and the
+# caller leaves the filter OFF (behaviour unchanged).
+function ConvertFrom-VixDailyChart($r, [string]$etToday) {
+    try {
+        $res = $r.chart.result[0]
+        $ts = @($res.timestamp); $cl = @($res.indicators.quote[0].close)
+        try   { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time") }
+        catch { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("America/New_York") }
+        for ($i = [Math]::Min($ts.Count, $cl.Count) - 1; $i -ge 0; $i--) {
+            if ($null -eq $cl[$i] -or [double]$cl[$i] -le 0) { continue }
+            $d = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTimeOffset]::FromUnixTimeSeconds([long]$ts[$i]).UtcDateTime, $tz).ToString("yyyy-MM-dd")
+            if ($d -ge $etToday) { continue }   # today's partial bar (or clock skew)
+            return [pscustomobject]@{ Close = [Math]::Round([double]$cl[$i], 2); Date = $d }
+        }
+    } catch {}
+    return $null
+}
+
+function Get-VIXPriorClose {
+    $uri = "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX?interval=1d&range=10d"
+    $headers = @{
+        "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "Accept"     = "application/json"
+    }
+    try {
+        try   { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time") }
+        catch { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("America/New_York") }
+        $etToday = [System.TimeZoneInfo]::ConvertTimeFromUtc([datetime]::UtcNow, $tz).ToString("yyyy-MM-dd")
+        $r = Invoke-RestMethod -Uri $uri -Method GET -Headers $headers -UseBasicParsing -TimeoutSec 5
+        return (ConvertFrom-VixDailyChart $r $etToday)
+    } catch {}
+    return $null
+}
+
 function Get-MarketRegime($cfg) {
     $default = [pscustomobject]@{
         Regime         = "NEUTRAL"
@@ -194,12 +230,12 @@ function Get-SwingRegime($cfg, $spyDaily) {
     }
 
     $vix = Get-VIXLevel
-    $highVol = $false
+    $highVol = $false; $vixMult = 1.0
     if ($null -ne $vix) {
         $vixStr = "{0:F1}" -f $vix
-        if     ($vix -gt 40) { $sizeMult *= 0.25; $highVol = $true; $reason += " | VIX=$vixStr PANIC x0.25" }
-        elseif ($vix -gt 30) { $sizeMult *= 0.40; $highVol = $true; $reason += " | VIX=$vixStr HIGH x0.40" }
-        elseif ($vix -gt 25) { $sizeMult *= 0.60; $highVol = $true; $reason += " | VIX=$vixStr elevated x0.60" }
+        if     ($vix -gt 40) { $vixMult = 0.25; $sizeMult *= 0.25; $highVol = $true; $reason += " | VIX=$vixStr PANIC x0.25" }
+        elseif ($vix -gt 30) { $vixMult = 0.40; $sizeMult *= 0.40; $highVol = $true; $reason += " | VIX=$vixStr HIGH x0.40" }
+        elseif ($vix -gt 25) { $vixMult = 0.60; $sizeMult *= 0.60; $highVol = $true; $reason += " | VIX=$vixStr elevated x0.60" }
         else                 { $reason += " | VIX=$vixStr normal" }
         $sizeMult = [Math]::Round($sizeMult, 3)
     } else { $reason += " | VIX unavailable" }
@@ -207,5 +243,6 @@ function Get-SwingRegime($cfg, $spyDaily) {
     return [pscustomobject]@{
         Regime = $regime; SizeMult = $sizeMult
         Reason = $reason; VIX = $vix; HighVol = $highVol
+        VixMult = $vixMult   # VIX size cut alone (VIX panic filter sizes BEAR longs at 0.50 x VixMult)
     }
 }

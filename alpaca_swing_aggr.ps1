@@ -804,6 +804,28 @@ function Test-AggrExtensionGate($ext, $a) {
     return ([double]$ext -le [double]$a.max_extension_atr)
 }
 
+# VIX panic filter (approved by Armin 2026-11-29). When the PRIOR VIX daily close
+# is >= aggr.vix_panic_threshold (default 30) and aggr.vix_panic_enabled is not
+# false: (1) no new short entries; (2) in a BEAR regime long setups are evaluated
+# (signal engine sees NEUTRAL) and sized at NEUTRAL half size x the existing VIX
+# size cut. Every other gate is unchanged. Prior close unavailable => OFF.
+# Rollback: set aggr.vix_panic_enabled = false.
+function Get-AggrVixPanic($a, $regime, $priorVix) {
+    $enabled = -not ($null -ne $a -and $null -ne $a.vix_panic_enabled -and -not [bool]$a.vix_panic_enabled)
+    $th = if ($null -ne $a -and $null -ne $a.vix_panic_threshold -and [double]$a.vix_panic_threshold -gt 0) { [double]$a.vix_panic_threshold } else { 30.0 }
+    $close = if ($null -ne $priorVix -and $null -ne $priorVix.Close) { [double]$priorVix.Close } else { $null }
+    $active = ($enabled -and $null -ne $close -and $close -ge $th)
+    $bear = ([string]$regime.Regime -eq "BEAR")
+    $vm = if ($null -ne $regime.VixMult) { [double]$regime.VixMult } else { 1.0 }
+    return [pscustomobject]@{
+        Enabled = $enabled; Active = $active; Threshold = $th; PriorClose = $close
+        PriorDate = $(if ($null -ne $priorVix) { $priorVix.Date } else { $null })
+        SignalRegime = $(if ($active -and $bear) { "NEUTRAL" } else { [string]$regime.Regime })
+        BearLongSizeMult = [Math]::Round(0.50 * $vm, 3)
+        LongsInBear = ($active -and $bear)
+    }
+}
+
 function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [double]$bp, $myPositions, $allPositions, $workingOrderSyms) {
     $a = Get-AggrCfg $cfg; $dry = Test-AggrDryRun $cfg
     $etToday = (Get-EasternTime).ToString("yyyy-MM-dd")
@@ -830,12 +852,25 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
     $opusSyms = Get-AggrOpusUnderlyings $allPositions
     $watch = if (@($state.aggr_watchlist).Count -gt 0) { @($state.aggr_watchlist) } else { @($state.active_watchlist) }
     $confFloor = if ($regime.Regime -eq "BULL") { [int]$a.conf_floor_bull } else { [int]$a.conf_floor_neutral }
+    $priorVix = $null
+    if ($null -eq $a.vix_panic_enabled -or [bool]$a.vix_panic_enabled) {
+        if (Get-Command Get-VIXPriorClose -ErrorAction SilentlyContinue) { try { $priorVix = Get-VIXPriorClose } catch { $priorVix = $null } }
+    }
+    $panic = Get-AggrVixPanic $a $regime $priorVix
+    $sigRegime = $panic.SignalRegime
+    if ($panic.Active) {
+        $what = if ($panic.LongsInBear) { "longs allowed in BEAR at {0}x (NEUTRAL 0.50 x VIX cut)" -f $panic.BearLongSizeMult } else { "longs follow normal {0} rules" -f $regime.Regime }
+        Write-Host ("  [AGGR][VIX-PANIC] ACTIVE: prior VIX close {0:F2} ({1}) >= {2} -- new shorts BLOCKED; {3}" -f $panic.PriorClose, $panic.PriorDate, $panic.Threshold, $what) -ForegroundColor Yellow
+    } elseif ($panic.Enabled -and $null -eq $panic.PriorClose) {
+        Write-Host "  [AGGR][VIX-PANIC] prior VIX close unavailable -- filter OFF (normal rules)" -ForegroundColor DarkGray
+    }
     $entered = $false
     $allSyms = @{}; foreach ($p in @($allPositions)) { if ($p) { $allSyms[$p.symbol] = $true } }
     $dryEnteredSyms = @(@($state.aggr_shadow_open) | ForEach-Object { $_.sym })
 
     foreach ($sym in $watch) {
         $rec = @{ sym = $sym; regime = $regime.Regime; dd_pct = $dd.DdPct; dd_tier = $dd.Tier; heat_before = $heat; dry_run = $dry }
+        if ($panic.Active) { $rec.vix_panic = $true; $rec.vix_prior_close = $panic.PriorClose }
         $skip = $null
         if ($dd.Halted)                                  { $skip = "HALT" }
         elseif ($INDEX_ANCHORS -contains $sym)           { $skip = "INDEX_ANCHOR" }
@@ -858,8 +893,14 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             $bars = Get-DailyBars $cfg $sym
             if ($null -eq $bars -or $bars.Count -lt 60) { $skip = "NO_DATA" }
             else {
-                $sig = Get-SwingBestSignal $cfg $sym $bars $regime.Regime $spyDaily
-                if ($null -eq $sig) { $skip = "NO_SETUP" }
+                $sig = Get-SwingBestSignal $cfg $sym $bars $sigRegime $spyDaily
+                if ($panic.Active -and $null -ne $sig -and $sig.Side -eq "sell") { $rec.setup = $sig.Strategy; $rec.conf = $sig.Confidence; $sig = $null; $skip = "VIX_PANIC_NO_SHORT" }
+                elseif ($panic.LongsInBear -and $null -eq $sig) {
+                    # Log the short the BEAR engine would have taken (the filter's block), else NO_SETUP.
+                    $bs = Get-SwingBestSignal $cfg $sym $bars $regime.Regime $spyDaily
+                    if ($null -ne $bs -and $bs.Side -eq "sell") { $rec.setup = $bs.Strategy; $rec.conf = $bs.Confidence; $skip = "VIX_PANIC_NO_SHORT" }
+                }
+                if ($null -eq $sig) { if ($null -eq $skip) { $skip = "NO_SETUP" } }
                 else {
                     $rs = Get-RelativeStrength $bars $spyDaily 20
                     $rec.setup = $sig.Strategy; $rec.conf = $sig.Confidence; $rec.rs = [Math]::Round([double]$rs, 2)
@@ -872,7 +913,7 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
         if ($null -ne $skip) { $rec.skip_reason = $skip; Write-AggrSkip $rec; continue }
 
         # Stale-signal guard (same as legacy): re-price from the live quote (GET only).
-        $live = Update-SignalForLivePrice $cfg $sym $bars $regime.Regime $spyDaily $sig
+        $live = Update-SignalForLivePrice $cfg $sym $bars $sigRegime $spyDaily $sig
         $rec.live_check = $live.Action; $rec.live_mid = $live.Mid; $rec.drift_pct = $live.DriftPct
         $rec.quote_spread_pct = $live.SpreadPct; $rec.quote_age_sec = $live.AgeSec
         if ($live.Action -eq "STALE_SIGNAL") { $rec.skip_reason = "STALE_SIGNAL"; $rec.stale_reason = $live.Reason; Write-AggrSkip $rec; continue }
@@ -914,7 +955,9 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             $rec.quote_caveat = $script:AggrQuoteCaveat; $rec.feed = $a.options_feed
         } else {
             if ($stockCount -ge [int]$a.max_stock_positions) { $rec.skip_reason = "STOCK_SLOTS_FULL"; Write-AggrSkip $rec; continue }
-            $sz = Get-AggrStockSize -equity $equity -buyingPower $bp -entry $sig.Entry -stop $sig.Stop -a $a -edgeMult $edge -regimeMult ([double]$regime.SizeMult) -ddMult $dd.Mult
+            $regimeMult = [double]$regime.SizeMult
+            if ($panic.LongsInBear -and $sig.Side -eq "buy") { $regimeMult = [double]$panic.BearLongSizeMult; $rec.vix_panic_long = $true; $rec.regime_mult = $regimeMult }
+            $sz = Get-AggrStockSize -equity $equity -buyingPower $bp -entry $sig.Entry -stop $sig.Stop -a $a -edgeMult $edge -regimeMult $regimeMult -ddMult $dd.Mult
             if ($sz.Shares -lt 1) { $rec.skip_reason = (Get-AggrGateSkip $live "SIZE_ZERO" $rec); Write-AggrSkip $rec; continue }
             $risk = $sz.RiskUsd
             if (-not (Test-AggrHeatOk $heat $risk $equity $a)) { $rec.skip_reason = (Get-AggrGateSkip $live "HEAT" $rec); $rec.risk_usd = $risk; Write-AggrSkip $rec; continue }
@@ -933,7 +976,7 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             if ($res) {
                 Add-JournalEntry -symbol $sym -strategy $(if ($instrument -eq "call") { [string]$a.call_entry_prefix } else { $sig.Strategy }) -side $sig.Side `
                     -entry $sig.Entry -stop $sig.Stop -qty $(if ($instrument -eq "call") { $callSize.Contracts } else { [int]$payload.qty }) `
-                    -riskUsd $risk -confidence $sig.Confidence -regime $regime.Regime -reason $sig.Reason
+                    -riskUsd $risk -confidence $sig.Confidence -regime $regime.Regime -reason $(if ($rec.vix_panic_long) { "{0} [VIX panic: prior close {1:F2} >= {2}, BEAR long at {3}x]" -f $sig.Reason, $panic.PriorClose, $panic.Threshold, $rec.regime_mult } else { $sig.Reason })
                 if ($instrument -eq "call") {
                     $state.aggr_calls = @($state.aggr_calls) + [pscustomobject]@{ occ = $pick.Occ; underlying = $sym; expiration = $pick.Expiration
                         opened_at = (Get-Date).ToString("o"); under_entry = $sig.Entry; stock_stop = $sig.Stop; r = [Math]::Abs($sig.Entry - $sig.Stop)
