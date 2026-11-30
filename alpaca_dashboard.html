@@ -94,24 +94,24 @@
     <span class="badge" style="color:#3fb950;  border-color:#3fb950;">OPEN</span>
     <span class="badge" style="color:var(--sub); border-color:var(--border);">Closes 1:00 PM</span>
   </div>
-  <span class="gen-time">Generated: 2026-11-30 07:35:22 &nbsp;|&nbsp; Auto-refresh: 30s</span>
+  <span class="gen-time">Generated: 2026-11-30 07:48:01 &nbsp;|&nbsp; Auto-refresh: 30s</span>
 </header>
 
 <!-- Account Stats -->
 <div class="grid-top">
   <div class="stat-card">
     <div class="label">Equity</div>
-    <div class="value blue">$101,018.10</div>
+    <div class="value blue">$100,850.00</div>
     <div class="sub">Paper account</div>
   </div>
   <div class="stat-card">
     <div class="label">Day P&amp;L</div>
-    <div class="value red">$-1,385.58</div>
-    <div class="sub">-1.35%</div>
+    <div class="value red">$-1,553.68</div>
+    <div class="sub">-1.52%</div>
   </div>
   <div class="stat-card">
     <div class="label">Buying Power</div>
-    <div class="value">$301,142.35</div>
+    <div class="value">$300,268.26</div>
     <div class="sub">Cash: $186,793.12</div>
   </div>
   <div class="stat-card">
@@ -157,7 +157,7 @@
 </footer>
 
 <script>
-const positions = [{"symbol":"GLD","side":"short","qty":-64.0,"entry":354.6,"current":333.33,"stop":368.25,"target":306.83,"rr":3.5,"unrlPnl":1361.28,"unrlPct":6.0,"projProfit":-3057.28,"projLoss":-873.6,"pctToTarget":7.95,"pctToStop":10.48,"progress":57,"value":-21333.12},{"symbol":"GOOGL","side":"short","qty":-44.0,"entry":289.255455,"current":286.11,"stop":309.42,"target":218.68,"rr":3.5,"unrlPnl":138.4,"unrlPct":1.09,"projProfit":-3105.32,"projLoss":-887.24,"pctToTarget":23.57,"pctToStop":8.15,"progress":26,"value":-12588.84},{"symbol":"IBIT","side":"short","qty":-356.0,"entry":38.94,"current":33.11,"stop":41.49,"target":30.01,"rr":3.5,"unrlPnl":2075.48,"unrlPct":14.97,"projProfit":-3179.08,"projLoss":-907.8,"pctToTarget":9.36,"pctToStop":25.31,"progress":73,"value":-11787.16},{"symbol":"OXY","side":"short","qty":-410.0,"entry":57.638073,"current":55.14,"stop":59.78,"target":50.14,"rr":3.5,"unrlPnl":1024.21,"unrlPct":4.33,"projProfit":-3074.21,"projLoss":-878.19,"pctToTarget":9.07,"pctToStop":8.41,"progress":48,"value":-22607.4},{"symbol":"SOXX","side":"short","qty":-58.0,"entry":154.520345,"current":136.73,"stop":169.83,"target":100.94,"rr":3.5,"unrlPnl":1031.84,"unrlPct":11.51,"projProfit":-3107.66,"projLoss":-887.96,"pctToTarget":26.18,"pctToStop":24.21,"progress":48,"value":-7930.34},{"symbol":"UNH","side":"short","qty":-27.0,"entry":388.838148,"current":352.895,"stop":409.26,"target":317.36,"rr":3.5,"unrlPnl":970.46,"unrlPct":9.24,"projProfit":-1929.91,"projLoss":-551.39,"pctToTarget":10.07,"pctToStop":15.97,"progress":61,"value":-9528.16}];
+const positions = [{"symbol":"GLD","side":"short","qty":-64.0,"entry":354.6,"current":333.4,"stop":368.25,"target":306.83,"rr":3.5,"unrlPnl":1356.8,"unrlPct":5.98,"projProfit":-3057.28,"projLoss":-873.6,"pctToTarget":7.97,"pctToStop":10.45,"progress":57,"value":-21337.6},{"symbol":"GOOGL","side":"short","qty":-44.0,"entry":289.255455,"current":287.005,"stop":309.42,"target":218.68,"rr":3.5,"unrlPnl":99.02,"unrlPct":0.78,"projProfit":-3105.32,"projLoss":-887.24,"pctToTarget":23.81,"pctToStop":7.81,"progress":25,"value":-12628.22},{"symbol":"IBIT","side":"short","qty":-356.0,"entry":38.94,"current":33.3,"stop":41.49,"target":30.01,"rr":3.5,"unrlPnl":2007.84,"unrlPct":14.48,"projProfit":-3179.08,"projLoss":-907.8,"pctToTarget":9.88,"pctToStop":24.59,"progress":71,"value":-11854.8},{"symbol":"OXY","side":"short","qty":-410.0,"entry":57.638073,"current":55.24,"stop":59.78,"target":50.14,"rr":3.5,"unrlPnl":983.21,"unrlPct":4.16,"projProfit":-3074.21,"projLoss":-878.19,"pctToTarget":9.23,"pctToStop":8.22,"progress":47,"value":-22648.4},{"symbol":"SOXX","side":"short","qty":-58.0,"entry":154.520345,"current":137.49,"stop":169.83,"target":100.94,"rr":3.5,"unrlPnl":987.76,"unrlPct":11.02,"projProfit":-3107.66,"projLoss":-887.96,"pctToTarget":26.58,"pctToStop":23.52,"progress":47,"value":-7974.42},{"symbol":"UNH","side":"short","qty":-27.0,"entry":388.838148,"current":351.84,"stop":409.26,"target":317.36,"rr":3.5,"unrlPnl":998.95,"unrlPct":9.52,"projProfit":-1929.91,"projLoss":-551.39,"pctToTarget":9.8,"pctToStop":16.32,"progress":62,"value":-9499.68}];
 const closed    = [{"symbol":"CVX","side":"buy","qty":"102","fillPrice":215.5,"filledAt":"06:34:37","orderType":"stop"},{"symbol":"NET","side":"buy","qty":"26","fillPrice":309.38,"filledAt":"06:37:08","orderType":"stop"}];
 function fmt(n, d=2) {
   return (n >= 0 ? '+' : '') + Number(n).toFixed(d);
