@@ -244,3 +244,21 @@ No closed trades this week.
 
 **By regime:** RANGING 0/1 $-373.53
 
+
+## Week ending 2026-11-29
+
+| Metric | Value |
+|---|---|
+| Trades | 4 (2W / 2L, 50%) |
+| Net P&L | $4936.61 |
+| Profit factor | 4.22 |
+| Expectancy / trade | $1234.15 |
+| Avg R | 1.5 |
+| Avg hold | 9.8 days |
+| Best | NVDA BRKDN $3297.59 (4.4R) |
+| Worst | CVX BRKDN $-964.92 (-1.01R) |
+
+**By strategy:** BRKDN 1/2 $2332.67 | RALLYF 1/2 $2603.94
+
+**By regime:** BEAR 2/4 $4936.61
+

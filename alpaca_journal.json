@@ -77,32 +77,6 @@
       "confidence": 85,
       "regime": "BEAR",
       "reason": "20d-low breakdown (ext 0.00 ATR, volPace 1.7x, RS -2.1%)"
-    },
-    {
-      "opened_at": "2026-11-18T19:20:24.2489665Z",
-      "symbol": "CVX",
-      "strategy": "BRKDN",
-      "side": "sell",
-      "entry": 205.9,
-      "stop": 215.31,
-      "qty": 102,
-      "risk_usd": 959.82,
-      "confidence": 85,
-      "regime": "BEAR",
-      "reason": "20d-low breakdown (ext 0.05 ATR, volPace 1.2x, RS -3.7%)"
-    },
-    {
-      "opened_at": "2026-11-20T14:50:32.7281085Z",
-      "symbol": "NET",
-      "strategy": "RALLYF",
-      "side": "sell",
-      "entry": 287.42,
-      "stop": 310.53,
-      "qty": 26,
-      "risk_usd": 600.86,
-      "confidence": 80,
-      "regime": "BEAR",
-      "reason": "EMA20 rally rejection (trendQ 0.26 ATR, RS -5.7%)"
     }
   ],
   "closed": [
@@ -817,6 +791,44 @@
       "hold_days": 14,
       "outcome": "WIN",
       "correction_note": "booked 2026-11-25: OCO take-profit cover (order b7fae61a) filled 67 @ 142.552239, realized +3297.59. Journal had the intended order 71 @ 190.09; Alpaca filled 67 @ 191.77 on 2026-11-06 and the unfilled remainder was canceled. Stop kept at original 202.95 for R. Removed from orphaned (bot does not journal OCO exits)."
+    },
+    {
+      "opened_at": "2026-11-18T19:20:24.2489665Z",
+      "symbol": "CVX",
+      "strategy": "BRKDN",
+      "side": "sell",
+      "entry": 205.9,
+      "stop": 215.31,
+      "qty": 102,
+      "risk_usd": 959.82,
+      "confidence": 85,
+      "regime": "BEAR",
+      "reason": "20d-low breakdown (ext 0.05 ATR, volPace 1.2x, RS -3.7%)",
+      "closed_at": "2026-11-30T15:28:49.023796Z",
+      "exit": 215.5,
+      "pnl": -964.92,
+      "r_multiple": -1.01,
+      "hold_days": 8,
+      "outcome": "LOSS"
+    },
+    {
+      "opened_at": "2026-11-20T14:50:32.7281085Z",
+      "symbol": "NET",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 287.42,
+      "stop": 310.53,
+      "qty": 26,
+      "risk_usd": 600.86,
+      "confidence": 80,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 0.26 ATR, RS -5.7%)",
+      "closed_at": "2026-11-30T15:28:49.1420154Z",
+      "exit": 309.38,
+      "pnl": -565.97,
+      "r_multiple": -0.94,
+      "hold_days": 6,
+      "outcome": "LOSS"
     }
   ],
   "orphaned": [
