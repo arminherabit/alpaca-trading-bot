@@ -22505,3 +22505,23 @@
 {"ts":"2026-12-01T16:10:14.6039235Z","sym":"INTC","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
 {"ts":"2026-12-01T16:10:14.6085546Z","sym":"GOOGL","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
 {"ts":"2026-12-01T16:10:14.6943429Z","sym":"DDOG","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:29:25.3958867Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"INDEX_ANCHOR","heat_before":4986.18,"sym":"SPY"}
+{"ts":"2026-12-01T16:29:25.4167118Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"INDEX_ANCHOR","heat_before":4986.18,"sym":"QQQ"}
+{"ts":"2026-12-01T16:29:25.4201793Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"sym":"IBIT"}
+{"ts":"2026-12-01T16:29:25.5925000Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"NVDL"}
+{"ts":"2026-12-01T16:29:25.7196927Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"NVDA"}
+{"ts":"2026-12-01T16:29:25.8903904Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"PLTR"}
+{"ts":"2026-12-01T16:29:25.9802602Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"AMD"}
+{"ts":"2026-12-01T16:29:26.1612213Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"SMCI"}
+{"ts":"2026-12-01T16:29:26.2553430Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"AVGO"}
+{"ts":"2026-12-01T16:29:26.3466064Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"SLB"}
+{"ts":"2026-12-01T16:29:26.4250407Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"LRCX"}
+{"ts":"2026-12-01T16:29:26.5041541Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"KLAC"}
+{"ts":"2026-12-01T16:29:26.5657170Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"PANW"}
+{"ts":"2026-12-01T16:29:26.5719591Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"COOLDOWN","heat_before":4986.18,"sym":"CVX"}
+{"ts":"2026-12-01T16:29:26.5730817Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"sym":"OXY"}
+{"ts":"2026-12-01T16:29:26.7488622Z","skip_reason":"STALE_SIGNAL","stale_reason":"stop 253.46 is 0.30 ATR from entry 256.50 (min 0.5)","sym":"AMZN","heat_before":4986.18,"drift_pct":0.04,"quote_spread_pct":0.02,"regime":"RANGING","rs":6.15,"quote_age_sec":0.3,"dd_tier":"NORMAL","setup":"PULLBK","conf":80,"dry_run":false,"live_mid":256.385,"dd_pct":-4.156,"live_check":"STALE_SIGNAL"}
+{"ts":"2026-12-01T16:29:26.8183189Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"MPC"}
+{"ts":"2026-12-01T16:29:26.9582427Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"INTC"}
+{"ts":"2026-12-01T16:29:26.9599478Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"sym":"GOOGL"}
+{"ts":"2026-12-01T16:29:27.0259205Z","dd_tier":"NORMAL","dry_run":false,"dd_pct":-4.156,"regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"sym":"DDOG"}
