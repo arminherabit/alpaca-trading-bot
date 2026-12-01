@@ -22645,3 +22645,23 @@
 {"ts":"2026-12-01T17:26:52.3722734Z","dd_pct":-4.037,"heat_before":4986.18,"dd_tier":"NORMAL","dry_run":false,"skip_reason":"NO_SETUP","sym":"INTC","regime":"RANGING"}
 {"ts":"2026-12-01T17:26:52.3761673Z","dd_pct":-4.037,"heat_before":4986.18,"dd_tier":"NORMAL","dry_run":false,"skip_reason":"HELD_OR_WORKING","sym":"GOOGL","regime":"RANGING"}
 {"ts":"2026-12-01T17:26:52.4411471Z","dd_pct":-4.037,"heat_before":4986.18,"dd_tier":"NORMAL","dry_run":false,"skip_reason":"NO_SETUP","sym":"DDOG","regime":"RANGING"}
+{"ts":"2026-12-01T17:39:06.4649786Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"SPY","regime":"RANGING","skip_reason":"INDEX_ANCHOR"}
+{"ts":"2026-12-01T17:39:06.4822123Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"QQQ","regime":"RANGING","skip_reason":"INDEX_ANCHOR"}
+{"ts":"2026-12-01T17:39:06.4852411Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"IBIT","regime":"RANGING","skip_reason":"HELD_OR_WORKING"}
+{"ts":"2026-12-01T17:39:06.6481705Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"NVDL","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:06.7357624Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"NVDA","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:06.8237260Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"PLTR","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:06.9090521Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"AMD","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.0547560Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"SMCI","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.1580212Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"AVGO","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.2224274Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"SLB","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.2786139Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"LRCX","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.3367346Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"KLAC","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.4122256Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"PANW","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.4197577Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"CVX","regime":"RANGING","skip_reason":"COOLDOWN"}
+{"ts":"2026-12-01T17:39:07.4209648Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"OXY","regime":"RANGING","skip_reason":"HELD_OR_WORKING"}
+{"ts":"2026-12-01T17:39:07.6253151Z","heat_before":4986.18,"quote_age_sec":0.6,"setup":"PULLBK","regime":"RANGING","drift_pct":0.07,"rs":6.65,"live_check":"STALE_SIGNAL","stale_reason":"stop 253.46 is 0.41 ATR from entry 257.64 (min 0.5)","dd_tier":"NORMAL","live_mid":257.47,"dry_run":false,"conf":80,"skip_reason":"STALE_SIGNAL","dd_pct":-4.048,"quote_spread_pct":0.26,"sym":"AMZN"}
+{"ts":"2026-12-01T17:39:07.6988763Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"MPC","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.8591447Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"INTC","regime":"RANGING","skip_reason":"NO_SETUP"}
+{"ts":"2026-12-01T17:39:07.8604894Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"GOOGL","regime":"RANGING","skip_reason":"HELD_OR_WORKING"}
+{"ts":"2026-12-01T17:39:07.9340137Z","heat_before":4986.18,"dd_pct":-4.048,"dry_run":false,"dd_tier":"NORMAL","sym":"DDOG","regime":"RANGING","skip_reason":"NO_SETUP"}
