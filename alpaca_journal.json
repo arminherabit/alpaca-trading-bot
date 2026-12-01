@@ -77,6 +77,19 @@
       "confidence": 85,
       "regime": "BEAR",
       "reason": "20d-low breakdown (ext 0.00 ATR, volPace 1.7x, RS -2.1%)"
+    },
+    {
+      "opened_at": "2026-12-01T17:53:41.8341289Z",
+      "symbol": "AMZN",
+      "strategy": "PULLBK",
+      "side": "buy",
+      "entry": 261.49,
+      "stop": 253.46,
+      "qty": 51,
+      "risk_usd": 409.53,
+      "confidence": 80,
+      "regime": "RANGING",
+      "reason": "EMA20 pullback reclaim (trendQ 0.03 ATR, RS +8.1%)"
     }
   ],
   "closed": [
