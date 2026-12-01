@@ -22485,3 +22485,23 @@
 {"ts":"2026-12-01T16:02:49.0530076Z","dd_tier":"NORMAL","dd_pct":-4.058,"regime":"RANGING","dry_run":false,"skip_reason":"NO_SETUP","sym":"INTC","heat_before":4986.18}
 {"ts":"2026-12-01T16:02:49.0543874Z","dd_tier":"NORMAL","dd_pct":-4.058,"regime":"RANGING","dry_run":false,"skip_reason":"HELD_OR_WORKING","sym":"GOOGL","heat_before":4986.18}
 {"ts":"2026-12-01T16:02:49.1219884Z","dd_tier":"NORMAL","dd_pct":-4.058,"regime":"RANGING","dry_run":false,"skip_reason":"NO_SETUP","sym":"DDOG","heat_before":4986.18}
+{"ts":"2026-12-01T16:10:12.4086257Z","sym":"SPY","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"INDEX_ANCHOR","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:12.4373095Z","sym":"QQQ","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"INDEX_ANCHOR","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:12.4428598Z","sym":"IBIT","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:12.6769647Z","sym":"NVDL","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:12.7716777Z","sym":"NVDA","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:12.8530479Z","sym":"PLTR","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.0196397Z","sym":"AMD","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.0802231Z","sym":"SMCI","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.1549734Z","sym":"AVGO","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.2756446Z","sym":"SLB","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.3462448Z","sym":"LRCX","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.4222126Z","sym":"KLAC","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.4945420Z","sym":"PANW","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.5037530Z","sym":"CVX","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"COOLDOWN","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:13.5049849Z","sym":"OXY","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:14.2275120Z","rs":6.48,"skip_reason":"STALE_SIGNAL","quote_age_sec":0.4,"conf":80,"quote_spread_pct":0.36,"dd_tier":"NORMAL","stale_reason":"stop 253.46 is 0.39 ATR from entry 257.39 (min 0.5)","live_check":"STALE_SIGNAL","drift_pct":0.1,"heat_before":4986.18,"sym":"AMZN","live_mid":257.14,"regime":"RANGING","dry_run":false,"setup":"PULLBK","dd_pct":-4.033}
+{"ts":"2026-12-01T16:10:14.3053042Z","sym":"MPC","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:14.6039235Z","sym":"INTC","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:14.6085546Z","sym":"GOOGL","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"HELD_OR_WORKING","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
+{"ts":"2026-12-01T16:10:14.6943429Z","sym":"DDOG","dd_tier":"NORMAL","regime":"RANGING","skip_reason":"NO_SETUP","heat_before":4986.18,"dd_pct":-4.033,"dry_run":false}
