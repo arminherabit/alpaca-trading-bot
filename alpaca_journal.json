@@ -90,6 +90,19 @@
       "confidence": 80,
       "regime": "RANGING",
       "reason": "EMA20 pullback reclaim (trendQ 0.03 ATR, RS +8.1%)"
+    },
+    {
+      "opened_at": "2026-12-02T15:01:51.8887395Z",
+      "symbol": "RKT",
+      "strategy": "BRKOUT",
+      "side": "buy",
+      "entry": 15.82,
+      "stop": 14.54,
+      "qty": 530,
+      "risk_usd": 678.4,
+      "confidence": 95,
+      "regime": "RANGING",
+      "reason": "20d-high break (ext 0.66 ATR, volPace 5.8x, RS +16.4%)"
     }
   ],
   "closed": [
