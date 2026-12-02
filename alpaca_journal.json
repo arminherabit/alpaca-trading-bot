@@ -103,6 +103,19 @@
       "confidence": 95,
       "regime": "RANGING",
       "reason": "20d-high break (ext 0.66 ATR, volPace 5.8x, RS +16.4%)"
+    },
+    {
+      "opened_at": "2026-12-02T15:14:50.1917095Z",
+      "symbol": "ABBV",
+      "strategy": "PULLBK",
+      "side": "buy",
+      "entry": 290.21,
+      "stop": 280.79,
+      "qty": 44,
+      "risk_usd": 414.48,
+      "confidence": 95,
+      "regime": "RANGING",
+      "reason": "EMA20 pullback reclaim (trendQ 1.04 ATR, RS +3.5%)"
     }
   ],
   "closed": [
