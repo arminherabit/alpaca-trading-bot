@@ -27,19 +27,6 @@
       "reason": "EMA20 rally rejection (trendQ 1.16 ATR, RS -8.1%)"
     },
     {
-      "opened_at": "2026-11-13T15:01:29.5629044Z",
-      "symbol": "IBIT",
-      "strategy": "BRKDN",
-      "side": "sell",
-      "entry": 38.94,
-      "stop": 41.49,
-      "qty": 356,
-      "risk_usd": 907.8,
-      "confidence": 95,
-      "regime": "BEAR",
-      "reason": "20d-low breakdown (ext 1.02 ATR, volPace 2.3x, RS -14.4%)"
-    },
-    {
       "opened_at": "2026-11-16T14:50:29.8253123Z",
       "symbol": "GOOGL",
       "strategy": "RALLYF",
@@ -116,6 +103,19 @@
       "confidence": 95,
       "regime": "RANGING",
       "reason": "EMA20 pullback reclaim (trendQ 1.04 ATR, RS +3.5%)"
+    },
+    {
+      "opened_at": "2026-12-03T14:54:13.9656638Z",
+      "symbol": "BAC",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 47.6,
+      "stop": 49.81,
+      "qty": 444,
+      "risk_usd": 981.24,
+      "confidence": 90,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 2.05 ATR, RS -3.7%)"
     }
   ],
   "closed": [
@@ -868,6 +868,25 @@
       "r_multiple": -0.94,
       "hold_days": 6,
       "outcome": "LOSS"
+    },
+    {
+      "opened_at": "2026-11-13T15:01:29.5629044Z",
+      "symbol": "IBIT",
+      "strategy": "BRKDN",
+      "side": "sell",
+      "entry": 38.94,
+      "stop": 41.49,
+      "qty": 356,
+      "risk_usd": 907.8,
+      "confidence": 95,
+      "regime": "BEAR",
+      "reason": "20d-low breakdown (ext 1.02 ATR, volPace 2.3x, RS -14.4%)",
+      "closed_at": "2026-12-03T14:54:10.5087836Z",
+      "exit": 30.0,
+      "pnl": 3182.64,
+      "r_multiple": 3.51,
+      "hold_days": 14,
+      "outcome": "WIN"
     }
   ],
   "orphaned": [
