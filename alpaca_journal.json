@@ -116,6 +116,19 @@
       "confidence": 90,
       "regime": "BEAR",
       "reason": "EMA20 rally rejection (trendQ 2.05 ATR, RS -3.7%)"
+    },
+    {
+      "opened_at": "2026-12-03T15:13:44.6299453Z",
+      "symbol": "MSFT",
+      "strategy": "BRKDN",
+      "side": "sell",
+      "entry": 468.08,
+      "stop": 498.61,
+      "qty": 32,
+      "risk_usd": 976.96,
+      "confidence": 100,
+      "regime": "BEAR",
+      "reason": "20d-low breakdown (ext 0.00 ATR, volPace 1.7x, RS -11.8%)"
     }
   ],
   "closed": [
