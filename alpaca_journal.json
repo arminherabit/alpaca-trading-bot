@@ -66,19 +66,6 @@
       "reason": "20d-low breakdown (ext 0.00 ATR, volPace 1.7x, RS -2.1%)"
     },
     {
-      "opened_at": "2026-12-01T17:53:41.8341289Z",
-      "symbol": "AMZN",
-      "strategy": "PULLBK",
-      "side": "buy",
-      "entry": 261.49,
-      "stop": 253.46,
-      "qty": 51,
-      "risk_usd": 409.53,
-      "confidence": 80,
-      "regime": "RANGING",
-      "reason": "EMA20 pullback reclaim (trendQ 0.03 ATR, RS +8.1%)"
-    },
-    {
       "opened_at": "2026-12-02T15:01:51.8887395Z",
       "symbol": "RKT",
       "strategy": "BRKOUT",
@@ -129,6 +116,19 @@
       "confidence": 100,
       "regime": "BEAR",
       "reason": "20d-low breakdown (ext 0.00 ATR, volPace 1.7x, RS -11.8%)"
+    },
+    {
+      "opened_at": "2026-12-04T15:09:23.0940374Z",
+      "symbol": "MS",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 170.41,
+      "stop": 181.2,
+      "qty": 92,
+      "risk_usd": 992.68,
+      "confidence": 95,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 1.40 ATR, RS -6.0%)"
     }
   ],
   "closed": [
@@ -900,6 +900,25 @@
       "r_multiple": 3.51,
       "hold_days": 14,
       "outcome": "WIN"
+    },
+    {
+      "opened_at": "2026-12-01T17:53:41.8341289Z",
+      "symbol": "AMZN",
+      "strategy": "PULLBK",
+      "side": "buy",
+      "entry": 261.49,
+      "stop": 253.46,
+      "qty": 51,
+      "risk_usd": 409.53,
+      "confidence": 80,
+      "regime": "RANGING",
+      "reason": "EMA20 pullback reclaim (trendQ 0.03 ATR, RS +8.1%)",
+      "closed_at": "2026-12-04T15:09:19.9059194Z",
+      "exit": 253.37,
+      "pnl": -412.53,
+      "r_multiple": -1.01,
+      "hold_days": 3,
+      "outcome": "LOSS"
     }
   ],
   "orphaned": [
