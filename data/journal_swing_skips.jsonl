@@ -24370,3 +24370,23 @@
 {"ts":"2026-12-03T20:24:51.4409032Z","dd_pct":-4.331,"sym":"KLAC","dry_run":false,"skip_reason":"TRADES_PER_DAY","dd_tier":"NORMAL","heat_before":7504.98,"regime":"RANGING"}
 {"ts":"2026-12-03T20:24:51.4427269Z","dd_pct":-4.331,"sym":"ARM","dry_run":false,"skip_reason":"TRADES_PER_DAY","dd_tier":"NORMAL","heat_before":7504.98,"regime":"RANGING"}
 {"ts":"2026-12-03T20:24:51.4447109Z","dd_pct":-4.331,"sym":"DDOG","dry_run":false,"skip_reason":"TRADES_PER_DAY","dd_tier":"NORMAL","heat_before":7504.98,"regime":"RANGING"}
+{"ts":"2026-12-04T15:00:56.7734708Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"INDEX_ANCHOR","regime":"BEAR","sym":"SPY","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:56.7860946Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"INDEX_ANCHOR","regime":"BEAR","sym":"QQQ","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:56.7886285Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"HELD_OR_WORKING","regime":"BEAR","sym":"SOXX","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:56.8977826Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"NVDA","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:56.9459463Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"DRAM","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.0470925Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"INTC","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.1054455Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"AMD","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.1581116Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"IREN","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.2093196Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"AVGO","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.2104510Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"HELD_OR_WORKING","regime":"BEAR","sym":"ABBV","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.2541475Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"NVDL","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.3111733Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"BX","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.4479166Z","sym":"MS","regime":"BEAR","dry_run":false,"dd_tier":"NORMAL","stale_reason":"live quote unusable: spread 11.02% (max 2%)","drift_pct":null,"setup":"RALLYF","rs":-6.11,"live_check":"STALE_SIGNAL","skip_reason":"STALE_SIGNAL","heat_before":7504.98,"quote_age_sec":0.3,"live_mid":170.92,"dd_pct":-6.034,"quote_spread_pct":11.02,"conf":95}
+{"ts":"2026-12-04T15:00:57.4987142Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"PFE","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.4996103Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"HELD_OR_WORKING","regime":"BEAR","sym":"BAC","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.5001189Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"HELD_OR_WORKING","regime":"BEAR","sym":"GOOGL","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.5850274Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"ISRG","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.7391760Z","sym":"C","regime":"BEAR","dry_run":false,"dd_tier":"NORMAL","stale_reason":"live quote unusable: spread 6.01% (max 2%)","drift_pct":null,"setup":"RALLYF","rs":-1.93,"live_check":"STALE_SIGNAL","skip_reason":"STALE_SIGNAL","heat_before":7504.98,"quote_age_sec":0.1,"live_mid":118.88,"dd_pct":-6.034,"quote_spread_pct":6.01,"conf":80}
+{"ts":"2026-12-04T15:00:57.7406019Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"HELD_OR_WORKING","regime":"BEAR","sym":"UNH","heat_before":7504.98}
+{"ts":"2026-12-04T15:00:57.7932780Z","dd_tier":"NORMAL","dd_pct":-6.034,"dry_run":false,"skip_reason":"NO_SETUP","regime":"BEAR","sym":"TGT","heat_before":7504.98}
