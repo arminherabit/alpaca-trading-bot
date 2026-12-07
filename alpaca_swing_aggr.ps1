@@ -42,8 +42,13 @@ function Get-AggrDdState([double]$equity, $a, [bool]$alreadyHalted = $false) {
     $floor = [double]$a.dd_floor_equity
     $ddPct = if ($start -gt 0) { [Math]::Round((($start - $equity) / $start) * 100.0, 3) } else { 0.0 }
     $r = [ordered]@{ Halted = $false; DdPct = $ddPct; Mult = 1.0
-                     MaxPositions = [int]$a.max_positions; CallsAllowed = $true; Tier = "NORMAL" }
-    if ($alreadyHalted -or $equity -le $floor) {
+                     MaxPositions = [int]$a.max_positions; CallsAllowed = $true; Tier = "NORMAL"; Unavailable = $false }
+    if ($equity -le 0) {
+        # Equity unavailable (API error reads as 0): block entries THIS scan
+        # only. Never latch the sticky halt on a missing number (2026-12-07).
+        $r.Halted = $true; $r.Mult = 0.0; $r.MaxPositions = 0; $r.CallsAllowed = $false
+        $r.Tier = $(if ($alreadyHalted) { "HALT" } else { "EQUITY_UNAVAILABLE" }); $r.Unavailable = $true; $r.DdPct = 0.0
+    } elseif ($alreadyHalted -or $equity -le $floor) {
         $r.Halted = $true; $r.Mult = 0.0; $r.MaxPositions = 0; $r.CallsAllowed = $false; $r.Tier = "HALT"
     } elseif ($ddPct -ge [double]$a.dd_throttle2_pct) {
         $r.Mult = [double]$a.dd_throttle2_mult; $r.MaxPositions = [int]$a.dd_throttle2_max_positions; $r.CallsAllowed = $false; $r.Tier = "THROTTLE2"
@@ -832,7 +837,8 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
     if ($state.aggr_day -ne $etToday) { $state.aggr_day = $etToday; $state.aggr_trades_today = 0 }
 
     $dd = Get-AggrDdState $equity $a ([bool]$state.aggr_halted)
-    if ($dd.Halted -and -not $state.aggr_halted) { $state.aggr_halted = $true; Write-Host "  [AGGR][HALT] equity <= floor -- no new aggressive entries until manual reset" -ForegroundColor Red }
+    if ($dd.Unavailable -and -not $state.aggr_halted) { Write-Host "  [AGGR][DD] equity unavailable -- no entries this scan (halt NOT latched)" -ForegroundColor Yellow }
+    if ($dd.Halted -and -not $dd.Unavailable -and -not $state.aggr_halted) { $state.aggr_halted = $true; Write-Host "  [AGGR][HALT] equity <= floor -- no new aggressive entries until manual reset" -ForegroundColor Red }
 
     # Heat from live book (+ simulated dry-run entries today)
     $heatItems = @()

@@ -255,7 +255,15 @@ function Get-ExitAllocation($openRecords, $entryOrders, [string]$symbol, [string
 # least $graceDays weekdays to fill are eligible; an entry that never fills is
 # cleaned up by Cancel-StaleEntries regardless. Nothing here is urgent -- these
 # rows sat around for six weeks before anyone minded.
-function Reconcile-Journal([string[]]$heldSymbols, [int]$graceDays = 2) {
+#
+# $heldSymbols = $null means "positions unknown" (API failure): orphan NOTHING.
+# Pass @() only for a confirmed-flat book.
+function Reconcile-Journal($heldSymbols, [int]$graceDays = 2) {
+    if ($null -eq $heldSymbols) {
+        Write-Host "  [JOURNAL] held positions unknown -- skipping orphan reconcile" -ForegroundColor DarkYellow
+        return 0
+    }
+    $heldSymbols = [string[]]@($heldSymbols)
     $j = Load-Journal
     if (-not $j.open -or @($j.open).Count -eq 0) { return 0 }
 
