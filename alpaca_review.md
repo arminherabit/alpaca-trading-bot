@@ -262,3 +262,21 @@ No closed trades this week.
 
 **By regime:** BEAR 2/4 $4936.61
 
+
+## Week ending 2026-12-06
+
+| Metric | Value |
+|---|---|
+| Trades | 4 (1W / 3L, 25%) |
+| Net P&L | $1239.22 |
+| Profit factor | 1.64 |
+| Expectancy / trade | $309.8 |
+| Avg R | 0.14 |
+| Avg hold | 7.8 days |
+| Best | IBIT BRKDN $3182.64 (3.51R) |
+| Worst | CVX BRKDN $-964.92 (-1.01R) |
+
+**By strategy:** BRKDN 1/2 $2217.72 | PULLBK 0/1 $-412.53 | RALLYF 0/1 $-565.97
+
+**By regime:** BEAR 1/3 $1651.75 | RANGING 0/1 $-412.53
+
