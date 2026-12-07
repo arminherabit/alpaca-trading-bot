@@ -3,7 +3,7 @@
   "wins": 0,
   "losses": 0,
   "pnl_today": 0.0,
-  "last_scan": "2026-12-07T09:52:16.0295705-08:00",
+  "last_scan": "2026-12-07T10:04:48.3433057-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-07",
   "active_watchlist": [
@@ -120,7 +120,7 @@
   "equity_at_open_date": "2026-12-07",
   "last_review_week": "2026-W50",
   "pyramided_syms": [],
-  "aggr_halted": false,
+  "aggr_halted": true,
   "aggr_day": "2026-12-07",
   "aggr_trades_today": 0,
   "aggr_dry_entered": [],
@@ -152,17 +152,7 @@
     "2026-10-26:V"
   ],
   "aggr_partial_done": [],
-  "aggr_migrated": [
-    "GLD",
-    "SOXX",
-    "GOOGL",
-    "UNH",
-    "RKT",
-    "ABBV",
-    "BAC",
-    "MSFT",
-    "MS"
-  ],
+  "aggr_migrated": [],
   "aggr_calls": [],
   "aggr_partial_failed": [],
   "aggr_protect_restore": [],
