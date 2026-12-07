@@ -1,9 +1,9 @@
 {
   "trades_today": 0,
   "wins": 0,
-  "losses": 0,
-  "pnl_today": 0.0,
-  "last_scan": "2026-12-07T10:18:04.9741105-08:00",
+  "losses": 1,
+  "pnl_today": -386.9,
+  "last_scan": "2026-12-07T10:20:50.3900563-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-07",
   "active_watchlist": [
@@ -114,7 +114,8 @@
     "94ed0220-31be-45b4-b83d-7c8ddc336369",
     "ac1de817-0f76-4978-8862-e226ba7e6e71",
     "2f2c8676-7e93-4e6c-90e3-c359d83acce7",
-    "99e50b7e-1c2d-4cf7-8fbb-3976f7bdd4f4"
+    "99e50b7e-1c2d-4cf7-8fbb-3976f7bdd4f4",
+    "bef5e178-e428-4519-85df-bbe88122d00e"
   ],
   "equity_at_open": 101544.69,
   "equity_at_open_date": "2026-12-07",
