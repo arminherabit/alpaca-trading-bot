@@ -40,19 +40,6 @@
       "reason": "EMA20 rally rejection (trendQ 1.75 ATR, RS -13.7%)"
     },
     {
-      "opened_at": "2026-11-17T15:10:30.4973067Z",
-      "symbol": "OXY",
-      "strategy": "RALLYF",
-      "side": "sell",
-      "entry": 57.63,
-      "stop": 59.78,
-      "qty": 410,
-      "risk_usd": 881.5,
-      "confidence": 80,
-      "regime": "BEAR",
-      "reason": "EMA20 rally rejection (trendQ 0.16 ATR, RS -4.2%)"
-    },
-    {
       "opened_at": "2026-11-17T20:00:34.3156227Z",
       "symbol": "UNH",
       "strategy": "BRKDN",
@@ -935,6 +922,21 @@
       "regime": "RANGING",
       "reason": "20d-high break (ext 0.01 ATR, volPace 1.2x, RS +20.9%)",
       "orphaned_at": "2026-11-04T14:30:23.6502606Z",
+      "orphan_reason": "position not held; exit never journaled"
+    },
+    {
+      "opened_at": "2026-11-17T15:10:30.4973067Z",
+      "symbol": "OXY",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 57.63,
+      "stop": 59.78,
+      "qty": 410,
+      "risk_usd": 881.5,
+      "confidence": 80,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 0.16 ATR, RS -4.2%)",
+      "orphaned_at": "2026-12-07T17:39:36.6829174Z",
       "orphan_reason": "position not held; exit never journaled"
     }
   ],
