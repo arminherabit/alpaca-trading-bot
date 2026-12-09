@@ -1171,7 +1171,37 @@ function Run-Scan($cfg, $state) {
         if ($null -eq $pf -or $heldForJournal -notcontains $pf.Symbol) { continue }
         try { Set-JournalPartialFill -symbol $pf.Symbol -filledQty $pf.FilledQty -orderCreatedAt $pf.CreatedAt | Out-Null } catch {}
     }
-    Reconcile-Journal $heldForJournal | Out-Null
+    # Before orphaning a row whose position is gone, look for its real exit fill in Alpaca
+    # (an OCO/bracket leg that filled between cycles never reaches Sync-ClosedTrades). A
+    # found fill is booked as CLOSED; no fill => orphaned as before; an API error keeps the
+    # row OPEN and retries next cycle.
+    # (plain scriptblock, NOT .GetNewClosure(): a closure runs in a module scope that cannot see
+    # this script's functions; $cfg/$state resolve dynamically from this scan's scope.)
+    $fillLookup = { param($row) Get-JournalExitFromAlpaca $cfg $row @($state.recorded_exits) }
+    Reconcile-Journal $heldForJournal 2 $fillLookup | Out-Null
+    if (@($script:ReconcileBooked).Count -gt 0) {
+        foreach ($bk in @($script:ReconcileBooked)) {
+            # Feed everything a normal close feeds: ticker/strategy/hour/regime memory,
+            # recorded_exits dedup, and today's gate counters (journal row already closed).
+            $bWon   = ($bk.Pnl -gt 0)
+            $bHour  = -1
+            try {
+                $bTz = try { [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time") } catch { [System.TimeZoneInfo]::FindSystemTimeZoneById("America/New_York") }
+                $bUtc = _Journal-AsUtc $bk.Fill.FilledAt
+                $bEt  = [System.TimeZoneInfo]::ConvertTimeFromUtc($bUtc, $bTz)
+                $bHour = $bEt.Hour
+                $bToday = ($bEt.ToString("yyyy-MM-dd") -eq [System.TimeZoneInfo]::ConvertTimeFromUtc([datetime]::UtcNow, $bTz).ToString("yyyy-MM-dd"))
+            } catch { $bToday = $false }
+            $bTag = if ($bk.Fill.EntryTag) { $bk.Fill.EntryTag } else { [string]$bk.Row.strategy }
+            try { Update-TickerMemory -symbol $bk.Row.symbol -won $bWon -pnl $bk.Pnl -strategy $bTag -hourET $bHour -regime ([string]$bk.Row.regime) } catch {}
+            $state.recorded_exits = @($state.recorded_exits) + @($bk.Fill.OrderIds)
+            if ($bToday) {
+                if ($bWon) { $state.wins++ } else { $state.losses++ }
+                $state.pnl_today = [Math]::Round($state.pnl_today + $bk.Pnl, 2)
+            }
+        }
+        Save-State $state
+    }
 
     # Show + manage LEGACY-owned open stocks only
     if ($positions.Count -gt 0) {
