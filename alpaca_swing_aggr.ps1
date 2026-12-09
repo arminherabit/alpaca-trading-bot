@@ -831,6 +831,86 @@ function Get-AggrVixPanic($a, $regime, $priorVix) {
     }
 }
 
+# Net same-direction exposure cap (approved by Armin 2026-12-01). Before a new AGSW
+# STOCK entry, net exposure = (long market value - short market value) / equity, from
+# the current stock book plus pending (unfilled) entry orders. A new entry may not push
+# net exposure in ITS OWN direction beyond aggr.net_exposure_cap_pct (default 40) of
+# equity: room = cap% x equity - side x net; shares are SIZED DOWN to fit the room and
+# the entry is BLOCKED when not even one share fits (this is exactly the rule that was
+# backtested as "Net-direction cap 40%"). An entry in the opposite direction (one that
+# reduces |net|) has room > cap and is not limited. Existing positions are never closed
+# or resized. Calls (SWCALL) are not counted or limited. Exposure unavailable => cap OFF
+# (fail-open, logged). Absent/false flag => OFF, behaviour identical to before.
+# Rollback: set aggr.net_exposure_cap_enabled = false.
+function Get-AggrNetCapCfg($a) {
+    $en  = ($null -ne $a -and $null -ne $a.net_exposure_cap_enabled -and [bool]$a.net_exposure_cap_enabled)
+    $pct = if ($null -ne $a -and $null -ne $a.net_exposure_cap_pct -and [double]$a.net_exposure_cap_pct -gt 0) { [double]$a.net_exposure_cap_pct } else { 40.0 }
+    return [pscustomobject]@{ Enabled = $en; CapPct = $pct }
+}
+
+# Pure. $positions: Alpaca positions (stocks counted; us_option skipped; sign from side).
+# $openOrders: Alpaca open orders fetched with nested=true ($null/empty = none pending). Pending entries = top-level, non-option orders that are
+# still working (new/accepted/pending_new/partially_filled), whose side does not close an
+# existing position, valued at limit_price x REMAINING qty (filled part is already in the
+# positions). Returns @{ Long; Short; Net; PendingLong; PendingShort } in dollars.
+function Get-AggrNetExposure($positions, $openOrders) {
+    $long = 0.0; $short = 0.0; $pl = 0.0; $ps = 0.0; $held = @{}
+    foreach ($p in @($positions)) {
+        if ($null -eq $p -or $p.asset_class -eq "us_option") { continue }
+        $mv = 0.0
+        if ($null -ne $p.market_value -and [double]$p.market_value -ne 0) { $mv = [Math]::Abs([double]$p.market_value) }
+        elseif ($null -ne $p.qty -and $null -ne $p.current_price) { $mv = [Math]::Abs([double]$p.qty * [double]$p.current_price) }
+        if ($p.side -eq "short") { $short += $mv; $held[$p.symbol] = "short" } else { $long += $mv; $held[$p.symbol] = "long" }
+    }
+    $working = @("new", "accepted", "pending_new", "partially_filled")
+    foreach ($o in @($openOrders)) {
+        if ($null -eq $o -or $o.asset_class -eq "us_option") { continue }
+        if ($o.status -and ($working -notcontains [string]$o.status)) { continue }
+        $side = [string]$o.side
+        if ($side -ne "buy" -and $side -ne "sell") { continue }
+        # an order closing an existing position is an exit, not new exposure
+        if ($held.ContainsKey($o.symbol) -and (($held[$o.symbol] -eq "long" -and $side -eq "sell") -or ($held[$o.symbol] -eq "short" -and $side -eq "buy"))) { continue }
+        $rem = [double]$o.qty - $(if ($null -ne $o.filled_qty) { [double]$o.filled_qty } else { 0.0 })
+        if ($rem -le 0) { continue }
+        $px = if ($null -ne $o.limit_price -and [double]$o.limit_price -gt 0) { [double]$o.limit_price } else { 0.0 }
+        if ($px -le 0) { continue }
+        if ($side -eq "buy") { $pl += $rem * $px } else { $ps += $rem * $px }
+    }
+    return [pscustomobject]@{ Long = [Math]::Round($long + $pl, 2); Short = [Math]::Round($short + $ps, 2)
+                              Net = [Math]::Round(($long + $pl) - ($short + $ps), 2)
+                              PendingLong = [Math]::Round($pl, 2); PendingShort = [Math]::Round($ps, 2) }
+}
+
+# Pure decision. $netUsd = long - short notional (signed). $side = 'buy'|'sell'.
+# Action: OFF (disabled) | UNAVAILABLE (no exposure/equity => allowed, fail-open) |
+#         ALLOW (fits) | SIZE_DOWN (fewer shares fit) | BLOCK (no share fits).
+function Get-AggrNetCapDecision($a, $netUsd, [double]$equity, [string]$side, [double]$entry, [int]$shares) {
+    $c = Get-AggrNetCapCfg $a
+    $r = [ordered]@{ Action = "OFF"; Shares = $shares; CapPct = $c.CapPct; NetPct = $null; RoomUsd = $null; Side = $side }
+    if (-not $c.Enabled) { return [pscustomobject]$r }
+    if ($null -eq $netUsd -or $equity -le 0 -or $entry -le 0) { $r.Action = "UNAVAILABLE"; return [pscustomobject]$r }
+    $net = [double]$netUsd
+    $dir = if ($side -eq "buy") { 1.0 } else { -1.0 }
+    $room = ($c.CapPct / 100.0) * $equity - $dir * $net
+    $r.NetPct = [Math]::Round($net / $equity * 100.0, 2); $r.RoomUsd = [Math]::Round($room, 2)
+    $fit = [int][Math]::Floor([Math]::Max(0.0, $room) / $entry)
+    if ($fit -ge $shares) { $r.Action = "ALLOW" }
+    elseif ($fit -ge 1)   { $r.Action = "SIZE_DOWN"; $r.Shares = $fit }
+    else                  { $r.Action = "BLOCK"; $r.Shares = 0 }
+    return [pscustomobject]$r
+}
+
+# Dry run: exposure from the SHADOW book only (same isolation rule as slots/heat).
+function Get-AggrShadowNetExposure($state) {
+    $long = 0.0; $short = 0.0
+    foreach ($s in @($state.aggr_shadow_open)) {
+        if ($null -eq $s -or $s.kind -eq 'call') { continue }
+        $v = [Math]::Abs([double]$s.qty * [double]$s.entry)
+        if ($s.side -eq 'sell') { $short += $v } else { $long += $v }
+    }
+    return [pscustomobject]@{ Long = [Math]::Round($long, 2); Short = [Math]::Round($short, 2); Net = [Math]::Round($long - $short, 2) }
+}
+
 function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [double]$bp, $myPositions, $allPositions, $workingOrderSyms) {
     $a = Get-AggrCfg $cfg; $dry = Test-AggrDryRun $cfg
     $etToday = (Get-EasternTime).ToString("yyyy-MM-dd")
@@ -869,6 +949,27 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
         Write-Host ("  [AGGR][VIX-PANIC] ACTIVE: prior VIX close {0:F2} ({1}) >= {2} -- new shorts BLOCKED; {3}" -f $panic.PriorClose, $panic.PriorDate, $panic.Threshold, $what) -ForegroundColor Yellow
     } elseif ($panic.Enabled -and $null -eq $panic.PriorClose) {
         Write-Host "  [AGGR][VIX-PANIC] prior VIX close unavailable -- filter OFF (normal rules)" -ForegroundColor DarkGray
+    }
+    # Net exposure cap: one exposure snapshot per scan (live: positions + open orders; dry run: shadow book).
+    $netCap = Get-AggrNetCapCfg $a
+    $netUsd = $null
+    if ($netCap.Enabled) {
+        try {
+            if ($dry) { $netUsd = (Get-AggrShadowNetExposure $state).Net }
+            else {
+                # NB: Invoke-AlpacaApi returns $null for BOTH an API error and an empty list, so a $null here is
+                # read as "no pending entry orders" (the common case); a thrown error => unavailable (fail-open).
+                $ooNet = Invoke-AggrApi $cfg "GET" "/v2/orders?status=open&nested=true&limit=500"
+                $netUsd = (Get-AggrNetExposure $allPositions $ooNet).Net
+            }
+        } catch { $netUsd = $null }
+        if ($null -eq $netUsd -or $equity -le 0) {
+            $netUsd = $null
+            Write-Host "  [AGGR][NET-CAP] exposure unavailable -- cap OFF this scan (normal rules)" -ForegroundColor DarkGray
+        } else {
+            Write-Host ("  [AGGR][NET-CAP] net exposure {0:+0.0;-0.0}% of equity (cap {1}% same-direction){2}" -f ($netUsd / $equity * 100.0), $netCap.CapPct,
+                $(if ($netUsd / $equity * 100.0 -le -$netCap.CapPct) { " -- new SHORTS blocked until net short < cap" } elseif ($netUsd / $equity * 100.0 -ge $netCap.CapPct) { " -- new LONGS blocked until net long < cap" } else { "" })) -ForegroundColor Yellow
+        }
     }
     $entered = $false
     $allSyms = @{}; foreach ($p in @($allPositions)) { if ($p) { $allSyms[$p.symbol] = $true } }
@@ -965,6 +1066,17 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             if ($panic.LongsInBear -and $sig.Side -eq "buy") { $regimeMult = [double]$panic.BearLongSizeMult; $rec.vix_panic_long = $true; $rec.regime_mult = $regimeMult }
             $sz = Get-AggrStockSize -equity $equity -buyingPower $bp -entry $sig.Entry -stop $sig.Stop -a $a -edgeMult $edge -regimeMult $regimeMult -ddMult $dd.Mult
             if ($sz.Shares -lt 1) { $rec.skip_reason = (Get-AggrGateSkip $live "SIZE_ZERO" $rec); Write-AggrSkip $rec; continue }
+            if ($netCap.Enabled -and $null -ne $netUsd) {
+                $nc = Get-AggrNetCapDecision $a $netUsd $equity ([string]$sig.Side) ([double]$sig.Entry) ([int]$sz.Shares)
+                $rec.net_cap = @{ action = $nc.Action; net_pct = $nc.NetPct; cap_pct = $nc.CapPct; room_usd = $nc.RoomUsd; shares_before = [int]$sz.Shares; shares_after = [int]$nc.Shares }
+                Write-Host ("  [AGGR][NET-CAP] {0,-6} {1} {2}: {3} (net {4:+0.0;-0.0}% cap {5}% room `${6:N0} shares {7}->{8})" -f $sym, $sig.Side, $sig.Strategy, $nc.Action, $nc.NetPct, $nc.CapPct, $nc.RoomUsd, [int]$sz.Shares, $nc.Shares) -ForegroundColor $(if ($nc.Action -eq "ALLOW") { "DarkGray" } else { "Yellow" })
+                if ($nc.Action -eq "BLOCK") { $rec.skip_reason = "NET_CAP"; Write-AggrSkip $rec; continue }
+                if ($nc.Action -eq "SIZE_DOWN") {
+                    $rps = [Math]::Abs([double]$sig.Entry - [double]$sig.Stop)
+                    $sz = [pscustomobject]@{ Shares = [int]$nc.Shares; RiskPct = $sz.RiskPct; RiskUsd = [Math]::Round($nc.Shares * $rps, 2)
+                                             Notional = [Math]::Round($nc.Shares * [double]$sig.Entry, 2); CappedBy = "net_cap" }
+                }
+            }
             $risk = $sz.RiskUsd
             if (-not (Test-AggrHeatOk $heat $risk $equity $a)) { $rec.skip_reason = (Get-AggrGateSkip $live "HEAT" $rec); $rec.risk_usd = $risk; Write-AggrSkip $rec; continue }
             $payload = New-AggrStockOrderPayload $sym $sig.Side $sz.Shares $sig.Entry $sig.Stop ([double]$a.dummy_tp_r) $sig.Strategy
@@ -993,6 +1105,7 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
         Write-AggrSkip $rec
         $state.aggr_trades_today = [int]$state.aggr_trades_today + 1
         $heat = $heat + $risk; if ($instrument -eq "call") { $callCount++ } else { $stockCount++ }
+        if ($instrument -ne "call" -and $null -ne $netUsd -and $null -ne $sz) { $netUsd = $netUsd + $(if ($sig.Side -eq "buy") { 1.0 } else { -1.0 }) * $sz.Shares * [double]$sig.Entry }
         $entered = $true
     }
 }
