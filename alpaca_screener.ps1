@@ -76,16 +76,25 @@ function Test-OrderHasFill($o) {
 # owned if a tagged entry ($isOurs gets the client_order_id) that filled (or
 # partially filled) is on the SAME side as the position (buy->long, sell->short).
 # Held symbols only, so the extra calls scale with foreign positions, not history.
-# Any API failure leaves $owned as it was (conservative: act on nothing extra).
+# Any API FAILURE returns $null = ownership UNKNOWN, so callers act on nothing
+# (2026-12-07: a failed per-symbol lookup made held OXY look foreign -> its
+# journal row was orphaned and its protective stop canceled). An empty result
+# (no positions / no history) is not a failure and leaves $owned as it was.
 # $api = { param($cfg, $method, $path) ... } (Invoke-AlpacaApi / Invoke-AggrApi).
 function Add-OlderOwnedSymbols($cfg, [hashtable]$owned, [scriptblock]$isOurs, [scriptblock]$api) {
     $pos = & $api $cfg "GET" "/v2/positions"
-    if ($null -eq $pos) { return $owned }
+    if ($null -eq $pos) {
+        if (Test-AlpacaLastCallFailed) { Write-Host "  [OWNERSHIP] positions lookup failed -- ownership unknown this scan" -ForegroundColor Yellow; return $null }
+        return $owned
+    }
     foreach ($p in @($pos)) {
         if ($null -eq $p -or -not $p.symbol -or $owned.ContainsKey($p.symbol)) { continue }
         $entrySide = if ([string]$p.side -eq "short") { "sell" } else { "buy" }
         $hist = & $api $cfg "GET" ("/v2/orders?status=all&symbols={0}&direction=desc&limit=500" -f $p.symbol)
-        if ($null -eq $hist) { continue }
+        if ($null -eq $hist) {
+            if (Test-AlpacaLastCallFailed) { Write-Host ("  [OWNERSHIP] {0} history lookup failed -- ownership unknown this scan" -f $p.symbol) -ForegroundColor Yellow; return $null }
+            continue
+        }
         foreach ($o in @($hist)) {
             if ($null -eq $o -or -not $o.client_order_id -or [string]$o.side -ne $entrySide) { continue }
             if (-not (Test-OrderHasFill $o)) { continue }

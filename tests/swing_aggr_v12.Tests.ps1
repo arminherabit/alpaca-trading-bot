@@ -27,7 +27,8 @@ BeforeAll {
         Mock Get-EasternTime { [datetime]'2026-10-16T10:00:00' }
         Mock Invoke-AlpacaApi { param($cfg, $method, $path, $body)
             if ($method -eq 'DELETE') { if ($script:SB.DelThrows) { throw '422 order not cancelable' }; return $null }
-            if ($path -like '/v2/orders?status=open*') { return @([pscustomobject]@{ id = 'o1'; symbol = 'UNH'; order_class = 'bracket'; filled_qty = '0'; created_at = '2026-10-15T13:50:25Z' }) }
+            if ($path -like '/v2/orders?status=open*') { return @([pscustomobject]@{ id = 'o1'; symbol = 'UNH'; order_class = 'bracket'; status = 'new'; filled_qty = '0'; created_at = '2026-10-15T13:50:25Z'
+                                                                           legs = @([pscustomobject]@{ id = 'tp1'; type = 'limit'; status = 'held' }, [pscustomobject]@{ id = 'sl1'; type = 'stop'; status = 'held' }) }) }
             if ($path -eq '/v2/orders/o1') { return [pscustomobject]@{ id = 'o1'; symbol = 'UNH'; status = $script:SB.Status; filled_qty = $script:SB.Filled } }
             if ($path -eq '/v2/positions/UNH') { return $script:SB.Pos }
             if ($path -eq '/v2/account') { return [pscustomobject]@{ equity = '94339.09' } }
@@ -235,7 +236,8 @@ Describe 'Fix 5: unfilled entries are journaled as UNFILLED' {
         StaleBroker -deleteThrows $true
         Cancel-StaleEntries ([pscustomobject]@{}) @{}
         @((Load-Journal).open).Count | Should -Be 2; @((Load-Journal).unfilled | Where-Object { $_ }).Count | Should -Be 0
-        Should -Invoke Invoke-AlpacaApi -Times 0 -Exactly -ParameterFilter { $path -eq '/v2/orders/o1' -and $method -eq 'GET' }
+        # one GET = the pre-cancel re-read; no post-cancel confirmation read
+        Should -Invoke Invoke-AlpacaApi -Times 1 -Exactly -ParameterFilter { $path -eq '/v2/orders/o1' -and $method -eq 'GET' }
     }
     It 'Cancel-StaleEntries: fill race (re-check shows filled_qty > 0) -> journal untouched' {
         StaleBroker -recheckStatus 'filled' -recheckFilled '21'
@@ -255,7 +257,7 @@ Describe 'Fix 5: unfilled entries are journaled as UNFILLED' {
     It 'a held symbol (live protection) is never canceled or journaled' {
         Mock Get-EasternTime { [datetime]'2026-10-16T10:00:00' }
         Mock Invoke-AlpacaApi { param($cfg, $method, $path, $body)
-            if ($method -eq 'GET') { return @([pscustomobject]@{ id = 'o1'; symbol = 'UNH'; order_class = 'bracket'; filled_qty = '0'; created_at = '2026-10-15T13:50:25Z' }) }
+            if ($method -eq 'GET') { return @([pscustomobject]@{ id = 'o1'; symbol = 'UNH'; order_class = 'bracket'; status = 'new'; filled_qty = '0'; created_at = '2026-10-15T13:50:25Z'; legs = @([pscustomobject]@{ id = 'sl1'; type = 'stop'; status = 'held' }) }) }
             return $null }
         Cancel-StaleEntries ([pscustomobject]@{}) @{ UNH = $true }
         Should -Invoke Invoke-AlpacaApi -Times 0 -Exactly -ParameterFilter { $method -eq 'DELETE' }

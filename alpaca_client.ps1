@@ -17,7 +17,20 @@ function Get-AlpacaBaseUrl($cfg) {
     if ($cfg.paper_trading) { return $cfg.base_url_paper } else { return $cfg.base_url_live }
 }
 
+# API error vs empty result. Invoke-AlpacaApi returns $null BOTH when a call
+# fails (SSL/timeout/HTTP error) AND when an endpoint returns an empty list
+# (Invoke-RestMethod unrolls "[]" to nothing). Callers that must not mistake an
+# outage for "no positions"/"not owned" check Test-AlpacaLastCallFailed right
+# after the call (2026-12-07: SSL errors read as equity $0 / zero positions ->
+# brackets canceled, journal orphaned, DD halt latched).
+$script:AlpacaLastCallFailed = $false
+$script:AlpacaLastError      = $null
+function Test-AlpacaLastCallFailed { return [bool]$script:AlpacaLastCallFailed }
+function Get-AlpacaLastError { return $script:AlpacaLastError }
+
 function Invoke-AlpacaApi($cfg, [string]$method, [string]$path, [hashtable]$body = $null) {
+    $script:AlpacaLastCallFailed = $false
+    $script:AlpacaLastError      = $null
     $base    = Get-AlpacaBaseUrl $cfg
     $uri     = $base + $path
     $headers = @{
@@ -36,6 +49,10 @@ function Invoke-AlpacaApi($cfg, [string]$method, [string]$path, [hashtable]$body
     } catch {
         $msg = $_.Exception.Message
         try { $msg = ($_.ErrorDetails.Message | ConvertFrom-Json).message } catch {}
+        $status = $null
+        try { if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode } } catch {}
+        $script:AlpacaLastCallFailed = $true
+        $script:AlpacaLastError = [pscustomobject]@{ Method = $method; Path = $path; Status = $status; Message = $msg }
         Write-Host ("  [API ERROR] {0} {1} -> {2}" -f $method, $path, $msg) -ForegroundColor Red
         return $null
     }
@@ -64,6 +81,19 @@ function Get-Account($cfg) {
     return Invoke-AlpacaApi $cfg "GET" "/v2/account"
 }
 
+# Account read that says whether it is trustworthy. Ok = $false when the call
+# failed or equity is not positive (Alpaca never reports equity <= 0 for a live
+# account; a 0 here means "unavailable", not "wiped out").
+function Get-AccountSnapshot($cfg) {
+    $a = Get-Account $cfg
+    $failed = Test-AlpacaLastCallFailed
+    $eq = 0.0; $bp = 0.0
+    if ($null -ne $a) { try { $eq = [double]$a.equity } catch {}; try { $bp = [double]$a.buying_power } catch {} }
+    $ok = ($null -ne $a) -and (-not $failed) -and ($eq -gt 0)
+    $why = if ($ok) { "" } elseif ($failed -or $null -eq $a) { "account API call failed" } else { "equity <= 0 reported" }
+    return [pscustomobject]@{ Ok = $ok; Equity = $eq; BuyingPower = $bp; Reason = $why }
+}
+
 function Get-BuyingPower($cfg) {
     $a = Get-Account $cfg
     if ($null -ne $a) { return [double]$a.buying_power } else { return 0.0 }
@@ -80,6 +110,15 @@ function Get-Positions($cfg) {
     $raw = Invoke-AlpacaApi $cfg "GET" "/v2/positions"
     if ($null -eq $raw) { return @() }
     return $raw
+}
+
+# Like Get-Positions, but returns $null when the call FAILED (vs @() for a
+# genuinely flat account). Destructive callers must use this one.
+function Get-PositionsChecked($cfg) {
+    $raw = Invoke-AlpacaApi $cfg "GET" "/v2/positions"
+    if (Test-AlpacaLastCallFailed) { return $null }
+    if ($null -eq $raw) { return ,@() }
+    return ,@($raw)
 }
 
 function Get-Position($cfg, [string]$symbol) {

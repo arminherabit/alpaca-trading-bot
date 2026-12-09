@@ -219,6 +219,10 @@ function New-ProtectiveStop {
     # as management, so it sees bracket stop legs (not just standalone stops)
     # and won't plant a duplicate the broker would only reject anyway.
     $existingStop = Get-StopLegForPosition $cfg $position
+    if ($null -eq $existingStop -and (Test-AlpacaLastCallFailed)) {
+        Write-Host ("    [PROTECT] {0,-6} stop lookup failed (API error) -- not planting/closing this scan" -f $sym) -ForegroundColor Yellow
+        return $null
+    }
     if ($null -ne $existingStop) {
         Write-Host ("    [PROTECT] {0,-6} stop already exists -- not planting duplicate" -f $sym) -ForegroundColor DarkGray
         return $null
@@ -372,6 +376,10 @@ function Protect-NakedAggrPositions($cfg, $myAllPositions, $aggrOwnedSyms) {
         if ($null -eq $pos -or $pos.asset_class -eq "us_option") { continue }
         if (-not $aggrOwnedSyms.ContainsKey($pos.symbol)) { continue }
         if ($null -ne (Get-StopLegForPosition $cfg $pos)) { continue }
+        if (Test-AlpacaLastCallFailed) {
+            Write-Host ("    [AGGR][PROTECT] {0,-6} stop lookup failed (API error) -- not planting/closing this scan" -f $pos.symbol) -ForegroundColor Yellow
+            continue
+        }
         $unrealized = [double]$pos.unrealized_pl
         if ($unrealized -gt 0) {
             Write-Host ("    [AGGR][PROTECT] {0,-6} aggr-owned, no stop leg AND pnl=`${1:F2} > 0 -- planting BE protective stop" -f $pos.symbol, $unrealized) -ForegroundColor Yellow
@@ -394,6 +402,10 @@ function Manage-OpenPositions($cfg, $positions, $state = $null) {
         $unrealized = [double]$pos.unrealized_pl
 
         $stopLeg = Get-StopLegForPosition $cfg $pos
+        if ($null -eq $stopLeg -and (Test-AlpacaLastCallFailed)) {
+            Write-Host ("    [MANAGE] {0,-6} stop lookup failed (API error) -- skipping this scan" -f $sym) -ForegroundColor Yellow
+            continue
+        }
         if ($null -eq $stopLeg) {
             # No stop protection at all. ALWAYS plant a stop -- a naked position
             # is the highest-risk configuration regardless of P&L:
@@ -761,13 +773,26 @@ function Test-EntryCancelConfirmed($cfg, $o) {
 }
 
 function Cancel-StaleEntries($cfg, $heldSyms = $null) {
+    # Held positions unknown (positions call failed) -> we cannot tell an
+    # entry from live protection: cancel NOTHING. (2026-12-07: an empty held
+    # list after an SSL error let this cancel every held bracket.)
+    if ($null -eq $heldSyms) {
+        Write-Host "    [STALE] held positions unknown -- skipping stale-entry cleanup this scan" -ForegroundColor DarkYellow
+        return
+    }
     $etToday = (Get-EasternTime).ToString("yyyy-MM-dd")
     $orders  = Invoke-AlpacaApi $cfg "GET" "/v2/orders?status=open&nested=true&limit=100"
     if ($null -eq $orders) { return }
     $arr = if ($orders -is [System.Array]) { $orders } else { @($orders) }
+    $workingEntry = @("new","accepted","pending_new","accepted_for_bidding")
     foreach ($o in $arr) {
         if ($null -eq $o) { continue }
         if ($o.order_class -ne "bracket") { continue }
+        # Only an UNFILLED bracket PARENT is an entry. Once the parent fills,
+        # Alpaca lists its live TP/stop legs as open orders of class bracket
+        # with filled_qty 0 and no legs of their own -- those are protection.
+        if (-not $o.legs -or @($o.legs | Where-Object { $_ }).Count -eq 0) { continue }
+        if ($o.status -and ($workingEntry -notcontains [string]$o.status)) { continue }
         # HARD GUARD: if we hold a position in this symbol, its bracket is
         # live PROTECTION, never a stale entry -- regardless of what
         # filled_qty reports on the parent. Canceling it strips the stop.
@@ -784,6 +809,19 @@ function Cancel-StaleEntries($cfg, $heldSyms = $null) {
                   catch { [System.TimeZoneInfo]::FindSystemTimeZoneById("America/New_York") })
             ).ToString("yyyy-MM-dd")
             if ($createdET -lt $etToday) {
+                # Re-read the order right before DELETE: never cancel a parent
+                # that has (partially) filled, and never act on a failed read.
+                $fresh = $null
+                try { $fresh = Invoke-AlpacaApi $cfg "GET" "/v2/orders/$($o.id)" } catch { $fresh = $null }
+                if ($null -eq $fresh) {
+                    Write-Host ("    [STALE][SKIP] {0,-6} could not re-read order before cancel -- leaving it" -f $o.symbol) -ForegroundColor DarkYellow
+                    continue
+                }
+                $freshFilled = 0.0; try { if ($fresh.filled_qty) { $freshFilled = [double]$fresh.filled_qty } } catch {}
+                if ($freshFilled -gt 0 -or @("filled","partially_filled") -contains [string]$fresh.status) {
+                    Write-Host ("    [STALE][SKIP] {0,-6} entry has filled ({1}) -- its legs are live protection" -f $o.symbol, $freshFilled) -ForegroundColor DarkYellow
+                    continue
+                }
                 Write-Host ("    [STALE] {0,-6} unfilled entry from {1} -- canceling" -f $o.symbol, $createdET) -ForegroundColor Yellow
                 $delOk = $true
                 try { $null = Invoke-AlpacaApi $cfg "DELETE" "/v2/orders/$($o.id)" } catch { $delOk = $false }
@@ -834,7 +872,23 @@ function Get-MyOpenSymbols($cfg) {
 # symbol it does not own -- e.g. a protective stop wrongly planted on the other
 # bot's position before ownership filtering existed. Removes only OUR stray
 # order; the foreign position itself is left untouched.
+#
+# Fail-safe (2026-12-07, OXY): ownership is re-confirmed per symbol right
+# before a cancel. If that lookup fails, ownership is UNCERTAIN and the order
+# is left alone -- canceling a protective stop is never the safe default.
+function Test-SymbolHasOurEntry($cfg, [string]$sym) {
+    # $true = a filled strategy-tagged entry exists; $false = none; $null = lookup failed.
+    $hist = Invoke-AlpacaApi $cfg "GET" ("/v2/orders?status=all&symbols={0}&direction=desc&limit=500" -f $sym)
+    if (Test-AlpacaLastCallFailed) { return $null }
+    foreach ($h in @($hist)) {
+        if ($null -eq $h -or -not $h.client_order_id -or -not (Test-OrderHasFill $h)) { continue }
+        if ($MY_ENTRY_PREFIXES -contains (([string]$h.client_order_id -split "_")[0])) { return $true }
+    }
+    return $false
+}
+
 function Cancel-ForeignManagementOrders($cfg, $mySymbols) {
+    if ($null -eq $mySymbols) { return }   # ownership unknown: act on nothing
     $orders = Invoke-AlpacaApi $cfg "GET" "/v2/orders?status=open&limit=200"
     if ($null -eq $orders) { return }
     $arr = if ($orders -is [System.Array]) { $orders } else { @($orders) }
@@ -842,6 +896,15 @@ function Cancel-ForeignManagementOrders($cfg, $mySymbols) {
         if ($null -eq $o -or -not $o.client_order_id) { continue }
         $tag = ($o.client_order_id -split "_")[0]
         if ((@("PROTECT","TRAIL","EOD") -contains $tag) -and -not $mySymbols.ContainsKey($o.symbol)) {
+            $ours = Test-SymbolHasOurEntry $cfg ([string]$o.symbol)
+            if ($null -eq $ours) {
+                Write-Host ("    [OWNERSHIP] {0} ownership uncertain (API error) -- NOT canceling {1} order" -f $o.symbol, $tag) -ForegroundColor Yellow
+                continue
+            }
+            if ($ours) {
+                Write-Host ("    [OWNERSHIP] {0} re-check found our entry -- keeping {1} order" -f $o.symbol, $tag) -ForegroundColor DarkGray
+                continue
+            }
             Write-Host ("    [OWNERSHIP] canceling stray {0} order on non-owned {1}" -f $tag, $o.symbol) -ForegroundColor Magenta
             try { Invoke-AlpacaApi $cfg "DELETE" "/v2/orders/$($o.id)" | Out-Null } catch {}
         }
@@ -950,7 +1013,8 @@ function Run-Scan($cfg, $state) {
     # ── Capture start-of-day equity ────────────────────────────────────────
     # Done once per ET day so the drawdown limit has a stable reference point.
     $equityNow = Get-Equity $cfg
-    if ($state.equity_at_open_date -ne $etToday -or $state.equity_at_open -le 0) {
+    # Never baseline on an unavailable read (API error -> 0).
+    if ($equityNow -gt 0 -and ($state.equity_at_open_date -ne $etToday -or $state.equity_at_open -le 0)) {
         $state.equity_at_open      = $equityNow
         $state.equity_at_open_date = $etToday
         Save-State $state
@@ -1039,8 +1103,18 @@ function Run-Scan($cfg, $state) {
     }
 
     # Account summary
-    $equity = Get-Equity $cfg
-    $bp     = Get-BuyingPower $cfg
+    # FAIL-SAFE (2026-12-07): an account read that failed (SSL error) used to
+    # come back as equity $0, and the scan carried on: DD halt latched, journal
+    # orphaned, held brackets canceled as "stale". If the account cannot be read
+    # (or reports equity <= 0) skip the whole scan -- nothing destructive runs,
+    # and every position keeps its existing GTC stop.
+    $acct   = Get-AccountSnapshot $cfg
+    $equity = $acct.Equity
+    $bp     = $acct.BuyingPower
+    if (-not $acct.Ok) {
+        Write-Host ("  [API-DEGRADED] {0} -- skipping scan (no stale-cancel, no journal reconcile, no DD halt, no ownership cancels; GTC stops remain)." -f $acct.Reason) -ForegroundColor Yellow
+        $state.last_scan = (Get-Date).ToString("o"); Save-State $state; return
+    }
 
     # ── SHARED ACCOUNT: scope to OUR positions only ───────────────────────────
     # Another bot trades here too. Determine which symbols are ours (by our
@@ -1052,9 +1126,15 @@ function Run-Scan($cfg, $state) {
         Write-Host "  [OWNERSHIP] could not resolve owned positions (orders API) -- skipping scan." -ForegroundColor Yellow
         $state.last_scan = (Get-Date).ToString("o"); Save-State $state; return
     }
-    Cancel-ForeignManagementOrders $cfg $mySymbols
 
-    $allPositions = @(Get-Positions $cfg)
+    # Positions: $null = the call FAILED (not "flat"). Same fail-safe as above.
+    $allPositions = Get-PositionsChecked $cfg
+    if ($null -eq $allPositions) {
+        Write-Host "  [API-DEGRADED] positions API call failed -- skipping scan (no stale-cancel, no journal reconcile, no ownership cancels; GTC stops remain)." -ForegroundColor Yellow
+        $state.last_scan = (Get-Date).ToString("o"); Save-State $state; return
+    }
+    $allPositions = @($allPositions)
+    Cancel-ForeignManagementOrders $cfg $mySymbols
     $allPosSyms   = @{}; foreach ($p in $allPositions) { if ($p) { $allPosSyms[$p.symbol] = $true } }
     $myAllPositions = @($allPositions | Where-Object { $mySymbols.ContainsKey($_.symbol) })
     # Legacy exit/management loops own ONLY legacy-tagged stocks (BRKOUT/PULLBK/...).
