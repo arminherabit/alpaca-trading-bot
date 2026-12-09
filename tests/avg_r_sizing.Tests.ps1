@@ -157,6 +157,7 @@ Describe 'Invoke-AggrEntries sizing path (dry run: shadow book, no orders)' {
         Mock Get-StrategyEdge { [pscustomobject]@{ Trades = 0; WinRate = 0.0; Mult = 0.75; Reason = 'cold-start' } }
         $script:C = $Cfg | ConvertTo-Json -Depth 6 | ConvertFrom-Json
         $script:C.aggr.dry_run = $true; $script:C.adaptive_sizing = $true; $script:C.aggr.net_exposure_cap_enabled = $false
+        $script:C.aggr.PSObject.Properties.Remove('avg_r_cold_start_mult')   # these tests pin the #17 code default (1.0x); the shipped 0.75 is covered in ranging_block_coldstart.Tests.ps1
         SaveJ @()
     }
     It 'flag OFF (as shipped): legacy Get-StrategyEdge path, no edge field, 0.75x size' {

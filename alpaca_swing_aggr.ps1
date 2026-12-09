@@ -90,14 +90,32 @@ function Get-AggrStockSize {
 # journal is the ground truth), bucketed by setup + entry regime, scored by the
 # AVERAGE R per trade (a win-rate ladder is wrong for a 3.5R target, whose
 # breakeven win rate is ~22%).
-#   bucket: setup|regime if n >= min_sample, else setup if n >= min_sample, else cold 1.0x
+#   bucket: setup|regime if n >= min_sample, else setup if n >= min_sample, else cold start
+#           (aggr.avg_r_cold_start_mult, default 1.0x; range 0.25-1.25, invalid => 1.0x + warning)
 #   ladder: avgR <= -0.30 -> 0.50x; < 0 -> 0.75x; < 0.30 -> 1.0x;
 #           >= 0.30 and n >= 15 -> 1.25x (else 1.0x); hard cap 1.25x
 # The effective-risk cap (max_risk_pct_cap) in Get-AggrStockSize still applies.
-# Any read/parse error => 1.0x (fail open, never throws). Flag OFF => the legacy
+# Any read/parse error => the cold-start size (fail open, never throws). Flag OFF => the legacy
 # Get-StrategyEdge path runs exactly as before. Rollback: avg_r_sizing_enabled=false.
 function Test-AggrAvgRSizingOn($a) {
     return ($null -ne $a -and $null -ne $a.avg_r_sizing_enabled -and [bool]$a.avg_r_sizing_enabled)
+}
+
+# Cold-start multiplier (aggr.avg_r_cold_start_mult): the size used when NO bucket has
+# n >= avg_r_min_sample (and on a journal read/parse error). Absent => 1.0 (exactly the
+# behavior of the original avg-R sizing). Valid range 0.25-1.25 inclusive; anything else
+# (out of range, non-numeric, NaN) => 1.0 with a one-time warning log. Never throws.
+function Get-AggrAvgRColdStart($a) {
+    if ($null -eq $a -or $null -eq $a.avg_r_cold_start_mult) { return 1.0 }
+    $raw = $a.avg_r_cold_start_mult
+    $v = $null
+    try { $v = [double]$raw } catch {}
+    if ($null -ne $v -and $v -ge 0.25 -and $v -le 1.25) { return $v }
+    if ($script:AggrColdStartWarned -ne [string]$raw) {
+        $script:AggrColdStartWarned = [string]$raw
+        Write-Host ("  [AGGR][EDGE][WARN] avg_r_cold_start_mult '{0}' is invalid (must be a number 0.25-1.25) -- using 1.0x" -f $raw) -ForegroundColor Yellow
+    }
+    return 1.0
 }
 
 function Get-AggrAvgRCfg($a) {
@@ -108,6 +126,7 @@ function Get-AggrAvgRCfg($a) {
     }
     return [pscustomobject]@{
         MinSample   = [int](_num $(if ($null -ne $a) { $a.avg_r_min_sample } else { $null }) 8)
+        ColdStart   = (Get-AggrAvgRColdStart $a)
         Since       = $since
         CutAt       = (_num $(if ($null -ne $a) { $a.avg_r_cut_at } else { $null }) -0.30)
         CutMult     = (_num $(if ($null -ne $a) { $a.avg_r_cut_mult } else { $null }) 0.50)
@@ -165,9 +184,10 @@ function Get-AggrAvgREdge($a, [string]$setup, [string]$regime, $closedRows = $nu
         }
         $n = if ($b.ContainsKey($s)) { [int]$b[$s].N } else { 0 }
         $ar = if ($b.ContainsKey($s)) { [Math]::Round($b[$s].AvgR, 3) } else { $null }
-        return [pscustomobject]@{ Mult = 1.0; Bucket = "cold"; N = $n; AvgR = $ar; Reason = "sample<$($c.MinSample)" }
+        return [pscustomobject]@{ Mult = [double]$c.ColdStart; Bucket = "cold"; N = $n; AvgR = $ar; Reason = "sample<$($c.MinSample)" }
     } catch {
-        return [pscustomobject]@{ Mult = 1.0; Bucket = "error"; N = 0; AvgR = $null; Reason = "error: $($_.Exception.Message)" }
+        # Fail open at the cold-start size (== 1.0x unless avg_r_cold_start_mult is set): no information => same as no history.
+        return [pscustomobject]@{ Mult = (Get-AggrAvgRColdStart $a); Bucket = "error"; N = 0; AvgR = $null; Reason = "error: $($_.Exception.Message)" }
     }
 }
 
@@ -1180,6 +1200,13 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             $payload = New-AggrStockOrderPayload $sym $sig.Side $sz.Shares $sig.Entry $sig.Stop ([double]$a.dummy_tp_r) $sig.Strategy
             $rec.riskPct = $sz.RiskPct
         }
+        if ($sig.Side -eq "buy" -and [string]$regime.Regime -eq "RANGING" -and (Get-AggrRangingLongMode $a) -eq "live") {
+            # LIVE block (opt-in via aggr.ranging_long_block_mode="live"): skip the entry, place no order.
+            # Placed after every other gate so it only fires for an entry that would otherwise have been placed.
+            $rec.skip_reason = "RANGING_LONG_BLOCK"; $rec.instrument = $instrument
+            Write-Host ("  [AGGR][RANGING-LONG] blocked {0} {1}" -f $sym, $sig.Strategy) -ForegroundColor Yellow
+            Write-AggrSkip $rec; continue
+        }
         if ($sig.Side -eq "buy" -and [string]$regime.Regime -eq "RANGING" -and (Get-AggrRangingLongMode $a) -eq "shadow") {
             # Shadow only (2026-12-08): log what a RANGING-long block would do; the entry proceeds unchanged.
             $rec.shadow_ranging_block = $true
@@ -1242,11 +1269,14 @@ function Get-AggrFlipBeMode($a) {
     return "off"
 }
 
-# RANGING-long block: only "off" and "shadow" exist today ("live" = future; it is
-# treated as "shadow" so setting it never changes trading). Absent/unknown => "off".
+# RANGING-long block modes: off | shadow | live. Absent/unknown => "off".
+#   shadow: log [AGGR][RANGING-LONG][SHADOW] + skip record + journal tag, entry proceeds unchanged.
+#   live:   a long entry (stock, or call -- calls are BULL-only today so they never reach RANGING)
+#           in regime RANGING is skipped: skip_reason RANGING_LONG_BLOCK, [AGGR][RANGING-LONG] blocked,
+#           skip-journal record, NO order. Never touches shorts or BULL/NEUTRAL/BEAR (incl. VIX-panic BEAR longs).
 function Get-AggrRangingLongMode($a) {
     $m = if ($null -ne $a -and $null -ne $a.ranging_long_block_mode) { ([string]$a.ranging_long_block_mode).Trim().ToLower() } else { "off" }
-    if ($m -eq "shadow" -or $m -eq "live") { return "shadow" }
+    if ($m -eq "shadow" -or $m -eq "live") { return $m }
     return "off"
 }
 
