@@ -26352,3 +26352,10 @@
 {"ts":"2026-12-08T20:26:09.8337136Z","dd_pct":-6.403,"regime":"BEAR","sym":"MRNA","skip_reason":"HALT","heat_before":509.72,"dry_run":false,"dd_tier":"HALT"}
 {"ts":"2026-12-08T20:26:09.8352159Z","dd_pct":-6.403,"regime":"BEAR","sym":"PANW","skip_reason":"HALT","heat_before":509.72,"dry_run":false,"dd_tier":"HALT"}
 {"ts":"2026-12-08T20:26:09.8368296Z","dd_pct":-6.403,"regime":"BEAR","sym":"NET","skip_reason":"HALT","heat_before":509.72,"dry_run":false,"dd_tier":"HALT"}
+{"ts":"2026-12-09T14:39:03.6996616Z","r_per_share":9.0,"new_tp":321.29,"skip_reason":"MIGRATED","qty":44,"sym":"ABBV","current_stop":283.99,"current_tp":321.29,"event":"MIGRATE"}
+{"ts":"2026-12-09T14:39:04.7559986Z","r_per_share":2.18,"new_tp":40.0,"skip_reason":"MIGRATED","qty":444,"sym":"BAC","current_stop":47.58,"current_tp":40.0,"event":"MIGRATE"}
+{"ts":"2026-12-09T14:39:05.6288252Z","r_per_share":13.65,"new_tp":306.83,"skip_reason":"MIGRATED","qty":64,"sym":"GLD","current_stop":354.25,"current_tp":306.83,"event":"MIGRATE"}
+{"ts":"2026-12-09T14:39:06.6412413Z","r_per_share":20.1645,"new_tp":218.68,"skip_reason":"MIGRATED","qty":44,"sym":"GOOGL","current_stop":295.04,"current_tp":218.68,"event":"MIGRATE"}
+{"ts":"2026-12-09T14:39:07.5688373Z","r_per_share":2.1419,"new_tp":50.14,"skip_reason":"MIGRATED","qty":410,"sym":"OXY","current_stop":57.58,"current_tp":50.14,"event":"MIGRATE"}
+{"ts":"2026-12-09T14:39:08.5567118Z","r_per_share":15.3097,"new_tp":100.94,"skip_reason":"MIGRATED","qty":58,"sym":"SOXX","current_stop":154.37,"current_tp":100.94,"event":"MIGRATE"}
+{"ts":"2026-12-09T14:39:09.6150028Z","r_per_share":20.4219,"new_tp":317.36,"skip_reason":"MIGRATED","qty":27,"sym":"UNH","current_stop":388.45,"current_tp":317.36,"event":"MIGRATE"}
