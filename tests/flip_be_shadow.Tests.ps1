@@ -1,7 +1,7 @@
 # tests/flip_be_shadow.Tests.ps1 -- Pester 5. No network.
 # FLIP_BE (shorts): on a CONFIRMED-close regime flip out of BEAR, move AGSW short stops
 # to breakeven (entry fill), only when that tightens risk. Modes off | shadow | live.
-# RANGING-long block: shadow logging only (entry proceeds unchanged).
+# RANGING-long block: shadow logging (entry proceeds unchanged); live mode is covered in ranging_block_coldstart.Tests.ps1.
 BeforeAll {
     $script:Root = Split-Path -Parent $PSScriptRoot
     . (Join-Path $script:Root 'alpaca_client.ps1')
@@ -55,11 +55,11 @@ Describe 'Config and mode parsing' {
         Get-AggrFlipBeMode ([pscustomobject]@{ flip_be_mode = 'yes' }) | Should -Be 'off'
         Get-AggrFlipBeMode ([pscustomobject]@{ flip_be_mode = 'LIVE' }) | Should -Be 'live'
     }
-    It 'ranging mode: off/absent => off; shadow => shadow; live (not implemented) => shadow' {
+    It 'ranging mode: off/absent => off; shadow => shadow; live => live' {
         Get-AggrRangingLongMode ([pscustomobject]@{}) | Should -Be 'off'
         Get-AggrRangingLongMode ([pscustomobject]@{ ranging_long_block_mode = 'off' }) | Should -Be 'off'
         Get-AggrRangingLongMode ([pscustomobject]@{ ranging_long_block_mode = 'shadow' }) | Should -Be 'shadow'
-        Get-AggrRangingLongMode ([pscustomobject]@{ ranging_long_block_mode = 'live' }) | Should -Be 'shadow'
+        Get-AggrRangingLongMode ([pscustomobject]@{ ranging_long_block_mode = 'live' }) | Should -Be 'live'
     }
 }
 
