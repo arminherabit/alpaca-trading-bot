@@ -256,6 +256,7 @@ function Initialize-AggrState($state) {
         aggr_watchlist = @(); aggr_migrate_logged = @(); aggr_partial_done = @(); aggr_migrated = @(); aggr_calls = @()
         aggr_partial_failed = @(); aggr_protect_restore = @()
         aggr_shadow_open = @(); aggr_shadow_closed = @(); aggr_shadow_realized = 0.0
+        aggr_last_regime = $null; aggr_flip_be = $null
     }
     foreach ($k in $defaults.Keys) {
         if (-not (Get-Member -InputObject $state -Name $k -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
@@ -1082,6 +1083,12 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             $payload = New-AggrStockOrderPayload $sym $sig.Side $sz.Shares $sig.Entry $sig.Stop ([double]$a.dummy_tp_r) $sig.Strategy
             $rec.riskPct = $sz.RiskPct
         }
+        if ($sig.Side -eq "buy" -and [string]$regime.Regime -eq "RANGING" -and (Get-AggrRangingLongMode $a) -eq "shadow") {
+            # Shadow only (2026-12-08): log what a RANGING-long block would do; the entry proceeds unchanged.
+            $rec.shadow_ranging_block = $true
+            Write-Host ("  [AGGR][RANGING-LONG][SHADOW] would block {0} {1} (conf {2}) -- shadow only, entering as normal" -f $sym, $sig.Strategy, $sig.Confidence) -ForegroundColor Yellow
+            Write-AggrSkip @{ sym = $sym; event = "RANGING_LONG_SHADOW"; skip_reason = "SHADOW_RANGING_LONG_BLOCK"; regime = $regime.Regime; setup = $sig.Strategy; conf = $sig.Confidence; instrument = $instrument; dry_run = $dry }
+        }
         $rec.risk_usd = $risk; $rec.heat_after = [Math]::Round($heat + $risk, 2); $rec.payload = $payload
         if ($dry) {
             $rec.skip_reason = "DRYRUN_ENTERED"
@@ -1095,6 +1102,7 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
                 Add-JournalEntry -symbol $sym -strategy $(if ($instrument -eq "call") { [string]$a.call_entry_prefix } else { $sig.Strategy }) -side $sig.Side `
                     -entry $sig.Entry -stop $sig.Stop -qty $(if ($instrument -eq "call") { $callSize.Contracts } else { [int]$payload.qty }) `
                     -riskUsd $risk -confidence $sig.Confidence -regime $regime.Regime -reason $(if ($rec.vix_panic_long) { "{0} [VIX panic: prior close {1:F2} >= {2}, BEAR long at {3}x]" -f $sig.Reason, $panic.PriorClose, $panic.Threshold, $rec.regime_mult } else { $sig.Reason })
+                if ($rec.shadow_ranging_block) { $null = Set-AggrJournalShadowTag $sym $(if ($instrument -eq "call") { [string]$a.call_entry_prefix } else { $sig.Strategy }) "shadow_ranging_block" }
                 if ($instrument -eq "call") {
                     $state.aggr_calls = @($state.aggr_calls) + [pscustomobject]@{ occ = $pick.Occ; underlying = $sym; expiration = $pick.Expiration
                         opened_at = (Get-Date).ToString("o"); under_entry = $sig.Entry; stock_stop = $sig.Stop; r = [Math]::Abs($sig.Entry - $sig.Stop)
@@ -1108,6 +1116,186 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
         if ($instrument -ne "call" -and $null -ne $netUsd -and $null -ne $sz) { $netUsd = $netUsd + $(if ($sig.Side -eq "buy") { 1.0 } else { -1.0 }) * $sz.Shares * [double]$sig.Entry }
         $entered = $true
     }
+}
+
+# ── FLIP_BE (shorts) + RANGING-long shadow (drafted 2026-12-08, Armin approved PR) ──
+# FLIP_BE: when the SPY swing regime flips OUT of BEAR (BEAR -> BULL/NEUTRAL/RANGING),
+# move the stop of every AGSW-owned SHORT to breakeven (= the position's average entry
+# fill), and only if that TIGHTENS risk (current stop above entry). Never loosens.
+# Matches the replica rule tested in /workspace/opus-improvements-backtest/sim.py
+# (FLIP_BE(shorts)): the flip is judged on CONFIRMED daily closes only (the regime of
+# the last completed SPY daily bar vs the one before it), and acted on in the next
+# session. Today's in-progress bar is ignored, so intraday wobbles never count.
+# Modes (aggr.flip_be_mode): "off" = nothing at all (no logs, no state);
+# "shadow" = log [AGGR][FLIP_BE][SHADOW] + skip-journal record, NO order calls;
+# "live" = PATCH the live stop leg's stop_price to entry, log [AGGR][FLIP_BE].
+# aggr.dry_run=true forces shadow. Unknown/absent value => "off".
+# Fail-safe (PR #16 rules): SPY bars missing => no check and aggr_last_regime is NOT
+# updated; ownership read failed => no action and aggr_last_regime NOT updated (the
+# flip is re-detected next scan). Acts once per flip event: symbols already handled
+# are kept in state.aggr_flip_be.done; failed/uncertain symbols are retried on later
+# scans the same ET day only. A short whose price is already at/above entry is NOT
+# touched (a buy stop below the market would fill/reject at once) -- logged as
+# FLIP_BE_UNDERWATER; its existing stop keeps protecting it.
+# Rollback: aggr.flip_be_mode = "off".
+
+function Get-AggrFlipBeMode($a) {
+    $m = if ($null -ne $a -and $null -ne $a.flip_be_mode) { ([string]$a.flip_be_mode).Trim().ToLower() } else { "off" }
+    if (@("off", "shadow", "live") -contains $m) { return $m }
+    return "off"
+}
+
+# RANGING-long block: only "off" and "shadow" exist today ("live" = future; it is
+# treated as "shadow" so setting it never changes trading). Absent/unknown => "off".
+function Get-AggrRangingLongMode($a) {
+    $m = if ($null -ne $a -and $null -ne $a.ranging_long_block_mode) { ([string]$a.ranging_long_block_mode).Trim().ToLower() } else { "off" }
+    if ($m -eq "shadow" -or $m -eq "live") { return "shadow" }
+    return "off"
+}
+
+# Pure: same classification as Get-SwingRegime / the replica (prep.py), no VIX overlay.
+function Get-AggrRegimeLabel([double[]]$closes) {
+    if ($null -eq $closes -or $closes.Count -lt 60) { return $null }
+    $e20 = Get-EMA $closes 20; $e50 = Get-EMA $closes 50
+    if ($null -eq $e20 -or $null -eq $e50) { return $null }
+    $c = $closes[$closes.Count - 1]
+    if ($c -gt $e20 -and $e20 -gt $e50) { return "BULL" }
+    if ($c -lt $e20 -and $e20 -lt $e50) { return "BEAR" }
+    if ($c -gt $e50) { return "NEUTRAL" }
+    return "RANGING"
+}
+
+function Get-AggrBarEtDate($t) {
+    $u = ConvertTo-UtcTime $t
+    if ($null -eq $u) { return $null }
+    return [System.TimeZoneInfo]::ConvertTimeFromUtc($u, (Get-AggrEtZone)).Date
+}
+
+# Regime of the LAST COMPLETED SPY daily bar (bars dated before today's ET date).
+# Returns @{ Date = 'yyyy-MM-dd'; Regime } or $null when data is missing/short.
+function Get-AggrConfirmedRegime($spyDaily, [datetime]$etNow) {
+    if ($null -eq $spyDaily) { return $null }
+    $done = @($spyDaily | Where-Object { $_ -and $null -ne $_.Time -and $null -ne $_.Close -and (Get-AggrBarEtDate $_.Time) -lt $etNow.Date })
+    if ($done.Count -lt 60) { return $null }
+    [double[]]$closes = $done | ForEach-Object { [double]$_.Close }
+    $lab = Get-AggrRegimeLabel $closes
+    if ($null -eq $lab) { return $null }
+    return [pscustomobject]@{ Date = (Get-AggrBarEtDate $done[-1].Time).ToString("yyyy-MM-dd"); Regime = $lab }
+}
+
+# Breakeven buy-stop for a short, on Alpaca's tick grid (>= $1: cents; < $1: 4 dp),
+# rounded DOWN so the new stop is never above the entry fill.
+function Get-AggrFlipBePrice([double]$entry) {
+    $m = if ($entry -ge 1.0) { 100.0 } else { 10000.0 }
+    return [Math]::Floor($entry * $m + 1e-9) / $m
+}
+function Format-AggrStopPrice([double]$p) { if ($p -ge 1.0) { return $p.ToString("F2", [cultureinfo]::InvariantCulture) } return $p.ToString("F4", [cultureinfo]::InvariantCulture) }
+
+function Invoke-AggrFlipBe($cfg, $state, $spyDaily, $myPositions) {
+    $a = Get-AggrCfg $cfg
+    $mode = Get-AggrFlipBeMode $a
+    $res = [ordered]@{ Mode = $mode; Action = "OFF"; Flip = $null; Results = @() }
+    if ($mode -eq "off") { return [pscustomobject]$res }
+    if ($mode -eq "live" -and (Test-AggrDryRun $cfg)) { $mode = "shadow"; $res.Mode = "shadow" }
+    $etNow = Get-EasternTime; $etToday = $etNow.ToString("yyyy-MM-dd")
+    foreach ($k in @("aggr_last_regime", "aggr_flip_be")) {
+        if ($null -eq $state.PSObject.Properties[$k]) { $state | Add-Member -NotePropertyName $k -NotePropertyValue $null -Force }
+    }
+
+    $cur = Get-AggrConfirmedRegime $spyDaily $etNow
+    if ($null -eq $cur) {
+        Write-Host "  [AGGR][FLIP_BE] SPY daily bars unavailable -- no flip check this scan (last regime kept)" -ForegroundColor DarkGray
+        $res.Action = "NO_DATA"; return [pscustomobject]$res
+    }
+    $newLast = [pscustomobject]@{ date = $cur.Date; regime = $cur.Regime }
+    $prev = $state.aggr_last_regime
+    if ($null -eq $prev -or -not [string]$prev.regime -or -not [string]$prev.date) {
+        $state.aggr_last_regime = $newLast          # first run: remember, never a flip
+        $res.Action = "FIRST_RUN"; return [pscustomobject]$res
+    }
+    $isNewClose = ([string]::CompareOrdinal($cur.Date, [string]$prev.date) -gt 0)
+    if ($isNewClose -and [string]$prev.regime -eq "BEAR" -and $cur.Regime -ne "BEAR") {
+        $ev0 = $state.aggr_flip_be
+        if ($null -eq $ev0 -or [string]$ev0.event -ne $cur.Date) {
+            $state.aggr_flip_be = [pscustomobject]@{ event = $cur.Date; from = [string]$prev.regime; to = $cur.Regime; day = $etToday; done = @() }
+            Write-Host ("  [AGGR][FLIP_BE]{0} regime flip BEAR -> {1} confirmed on the {2} close (prior close {3})" -f $(if ($mode -eq "shadow") { "[SHADOW]" } else { "" }), $cur.Regime, $cur.Date, $prev.date) -ForegroundColor Yellow
+        }
+    }
+    $ev = $state.aggr_flip_be
+    if ($null -eq $ev -or [string]$ev.day -ne $etToday) {
+        if ($isNewClose) { $state.aggr_last_regime = $newLast }
+        $res.Action = "NO_FLIP"; return [pscustomobject]$res
+    }
+    $res.Flip = [string]$ev.event
+
+    $owned = Get-AggrOwnedSymbols $cfg
+    if ($null -eq $owned) {
+        Write-Host "  [AGGR][FLIP_BE] ownership unavailable (orders API) -- no action this scan, retry next scan (last regime kept)" -ForegroundColor Yellow
+        $res.Action = "OWNERSHIP_UNAVAILABLE"; return [pscustomobject]$res
+    }
+    $done = @(@($ev.done) | Where-Object { $_ })
+    $out = @()
+    foreach ($pos in @($myPositions)) {
+        if ($null -eq $pos -or $pos.asset_class -eq "us_option" -or [string]$pos.side -ne "short") { continue }
+        $sym = [string]$pos.symbol
+        if (-not $owned.ContainsKey($sym) -or $done -contains $sym) { continue }
+        $entry = [double]$pos.avg_entry_price; $px = [double]$pos.current_price
+        if ($entry -le 0) { continue }
+        $be = Get-AggrFlipBePrice $entry
+        $rec = @{ sym = $sym; event = "FLIP_BE"; flip = [string]$ev.event; from = [string]$ev.from; to = [string]$ev.to; mode = $mode
+                  entry = $entry; be_stop = $be; price = $px; qty = [int][Math]::Abs([double]$pos.qty) }
+        $stops = @(@(Get-AggrExitOrders $cfg $sym "buy") | Where-Object { $_ -and (@("stop", "stop_limit", "stop_loss") -contains (Get-AggrOrderType $_)) -and [double]$_.stop_price -gt 0 })
+        if ($stops.Count -eq 0) {
+            # Uncertain (Invoke-AlpacaApi returns $null on errors AND empty lists): do nothing, retry next scan.
+            Write-Host ("  [AGGR][FLIP_BE] {0,-6} no live stop leg found -- not touched (retry next scan)" -f $sym) -ForegroundColor DarkGray
+            $out += [pscustomobject]@{ Sym = $sym; Outcome = "NO_STOP" }; continue
+        }
+        $curStop = (@($stops | ForEach-Object { [double]$_.stop_price }) | Measure-Object -Minimum).Minimum
+        $rec.current_stop = $curStop
+        if ($curStop -le $be) { $done += $sym; $out += [pscustomobject]@{ Sym = $sym; Outcome = "ALREADY_TIGHT" }; continue }
+        if ($px -gt 0 -and $px -ge $be) {
+            $rec.skip_reason = "FLIP_BE_UNDERWATER"; Write-AggrSkip $rec
+            Write-Host ("  [AGGR][FLIP_BE]{0} {1,-6} price {2} >= entry {3} -- stop NOT moved (kept at {4})" -f $(if ($mode -eq "shadow") { "[SHADOW]" } else { "" }), $sym, $px, $be, $curStop) -ForegroundColor Yellow
+            $done += $sym; $out += [pscustomobject]@{ Sym = $sym; Outcome = "UNDERWATER" }; continue
+        }
+        $targets = @($stops | Where-Object { [double]$_.stop_price -gt $be })
+        if ($mode -eq "shadow") {
+            $rec.skip_reason = "SHADOW_FLIP_BE"; $rec.order_ids = @($targets | ForEach-Object { [string]$_.id }); Write-AggrSkip $rec
+            Write-Host ("  [AGGR][FLIP_BE][SHADOW] {0} entry {1} stop {2}->{3} (no order sent)" -f $sym, $entry, $curStop, (Format-AggrStopPrice $be)) -ForegroundColor Yellow
+            $done += $sym; $out += [pscustomobject]@{ Sym = $sym; Outcome = "SHADOW" }; continue
+        }
+        $ok = $true; $err = $null; $newIds = @()
+        foreach ($t in $targets) {
+            $r = $null
+            try { $r = Invoke-AggrApi $cfg "PATCH" ("/v2/orders/" + $t.id) @{ stop_price = (Format-AggrStopPrice $be) } } catch { $err = $_.Exception.Message }
+            if ($r) { $newIds += [string]$r.id } else { $ok = $false }
+        }
+        $rec.order_ids = @($targets | ForEach-Object { [string]$_.id }); $rec.new_order_ids = $newIds
+        if ($ok) {
+            $rec.skip_reason = "FLIP_BE_MOVED"; Write-AggrSkip $rec
+            Write-Host ("  [AGGR][FLIP_BE] {0} entry {1} stop {2}->{3}" -f $sym, $entry, $curStop, (Format-AggrStopPrice $be)) -ForegroundColor Yellow
+            $done += $sym; $out += [pscustomobject]@{ Sym = $sym; Outcome = "MOVED" }
+        } else {
+            $rec.skip_reason = "FLIP_BE_PATCH_FAILED"; $rec.error = $err; Write-AggrSkip $rec
+            Write-Host ("  [AGGR][FLIP_BE] {0,-6} stop PATCH failed ({1}) -- existing stop kept, retry next scan" -f $sym, $(if ($err) { $err } else { "no response" })) -ForegroundColor Red
+            $out += [pscustomobject]@{ Sym = $sym; Outcome = "PATCH_FAILED" }
+        }
+    }
+    $state.aggr_flip_be.done = @($done)
+    $state.aggr_last_regime = $newLast
+    $res.Action = "FLIP"; $res.Results = $out
+    return [pscustomobject]$res
+}
+
+# Tag the journal row of an entry the RANGING-long shadow rule would have blocked.
+function Set-AggrJournalShadowTag([string]$sym, [string]$strategy, [string]$field) {
+    try {
+        $j = Load-Journal
+        $row = @($j.open) | Where-Object { $_ -and $_.symbol -eq $sym -and $_.strategy -eq $strategy } | Sort-Object opened_at -Descending | Select-Object -First 1
+        if ($null -eq $row) { return $false }
+        $row | Add-Member -NotePropertyName $field -NotePropertyValue $true -Force
+        Save-Journal $j; return $true
+    } catch { return $false }
 }
 
 # ── Shadow book (dry run): hypothetical positions + exits ────────────────────
@@ -1323,6 +1511,8 @@ function Invoke-AggrCycle($cfg, $state, $regime, $spyDaily, [double]$equity, [do
     Write-Host ("  [AGGR] Swing aggressive v1.1 -- {0}" -f $mode) -ForegroundColor Magenta
     if (Test-AggrDryRun $cfg) { Update-AggrShadowBook $cfg $state $allPositions }
     Invoke-AggrManage $cfg $state $myPositions $allPositions
+    try { $null = Invoke-AggrFlipBe $cfg $state $spyDaily $myPositions }
+    catch { Write-Host ("  [AGGR][FLIP_BE] error: {0} -- no action" -f $_.Exception.Message) -ForegroundColor Red }
     if ($inEntryWindow) {
         Invoke-AggrEntries $cfg $state $regime $spyDaily $equity $bp $myPositions $allPositions $workingOrderSyms
     }
