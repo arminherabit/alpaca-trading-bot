@@ -920,6 +920,26 @@
       "hold_days": 3,
       "outcome": "WIN",
       "correction_note": "booked manually 2026-12-08: OCO stop exit after Dec 7 API outage, Armin approved. Breakeven stop leg filled buy-to-cover 32 @ 467.48 (order fill 2026-12-08T14:34:05Z); actual entry fill 468.104375 (journal entry 468.08), realized +19.98 from fills. Stop kept at original 498.61 for R."
+    },
+    {
+      "opened_at": "2026-12-04T15:09:23.0940374Z",
+      "symbol": "MS",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 170.41,
+      "stop": 181.2,
+      "qty": 92,
+      "risk_usd": 992.68,
+      "confidence": 95,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 1.40 ATR, RS -6.0%)",
+      "closed_at": "2026-12-09T14:45:26Z",
+      "exit": 170.4,
+      "pnl": 0.92,
+      "r_multiple": 0.0,
+      "hold_days": 3,
+      "outcome": "SCRATCH",
+      "correction_note": "booked manually 2026-12-09: bracket/OCO breakeven stop leg filled between cycles at the open (buy-to-cover 92 @ 170.40, order 9d714f6e, fill 2026-12-09T14:45:26Z); reconcile had orphaned the row ('exit never journaled'). Actual entry fill 170.44 (journal entry 170.41), realized about +3.68 from fills; pnl/R here use journal entry per template. Stop kept at original 181.2 for R. Armin approved."
     }
   ],
   "orphaned": [
@@ -936,21 +956,6 @@
       "regime": "RANGING",
       "reason": "20d-high break (ext 0.01 ATR, volPace 1.2x, RS +20.9%)",
       "orphaned_at": "2026-11-04T14:30:23.6502606Z",
-      "orphan_reason": "position not held; exit never journaled"
-    },
-    {
-      "opened_at": "2026-12-04T15:09:23.0940374Z",
-      "symbol": "MS",
-      "strategy": "RALLYF",
-      "side": "sell",
-      "entry": 170.41,
-      "stop": 181.2,
-      "qty": 92,
-      "risk_usd": 992.68,
-      "confidence": 95,
-      "regime": "BEAR",
-      "reason": "EMA20 rally rejection (trendQ 1.40 ATR, RS -6.0%)",
-      "orphaned_at": "2026-12-09T14:50:10.6336601Z",
       "orphan_reason": "position not held; exit never journaled"
     }
   ],
