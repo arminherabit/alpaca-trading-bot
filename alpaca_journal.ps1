@@ -94,8 +94,13 @@ function Add-JournalEntry {
 # caller, one call per tranche). -closeQty below the record's qty closes only
 # that many shares: the closed row carries the closed qty and a pro-rated
 # risk_usd, the open row keeps the remainder.
+#
+# -closedAt (optional): the real exit time (e.g. an Alpaca fill time recovered later by
+# Reconcile-Journal). Default = now, exactly as before. -extra (optional): extra fields
+# stamped on the closed row (e.g. correction_note / exit_source).
 function Complete-JournalEntry {
-    param([string]$symbol, [double]$exitPrice, [double]$pnl, [int]$qty = 0, $openedAt = $null, [int]$closeQty = 0)
+    param([string]$symbol, [double]$exitPrice, [double]$pnl, [int]$qty = 0, $openedAt = $null, [int]$closeQty = 0,
+          $closedAt = $null, [hashtable]$extra = $null)
     $j = Load-Journal
     $cands = @($j.open | Where-Object { $_.symbol -eq $symbol })
     if ($null -ne $openedAt -and "$openedAt" -ne "") {
@@ -122,15 +127,19 @@ function Complete-JournalEntry {
 
     $rMult = if ($rec.risk_usd -gt 0) { [Math]::Round($pnl / $rec.risk_usd, 2) } else { 0.0 }
     $outcome = if ([Math]::Abs($rMult) -lt 0.15) { "SCRATCH" } elseif ($pnl -gt 0) { "WIN" } else { "LOSS" }
+    $closeUtc = $null
+    if ($null -ne $closedAt -and "$closedAt" -ne "") { try { $closeUtc = _Journal-AsUtc $closedAt } catch { $closeUtc = $null } }
     $holdDays = 0
-    try { $holdDays = _Journal-WeekdayCount (_Journal-AsUtc $rec.opened_at) ([datetime]::UtcNow) } catch {}
+    try { $holdDays = _Journal-WeekdayCount (_Journal-AsUtc $rec.opened_at) $(if ($null -ne $closeUtc) { $closeUtc } else { [datetime]::UtcNow }) } catch {}
 
-    $rec | Add-Member -NotePropertyName closed_at  -NotePropertyValue ((Get-Date).ToUniversalTime().ToString("o")) -Force
+    $closedStr = if ($null -ne $closeUtc) { $closeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ") } else { (Get-Date).ToUniversalTime().ToString("o") }
+    $rec | Add-Member -NotePropertyName closed_at  -NotePropertyValue $closedStr -Force
     $rec | Add-Member -NotePropertyName exit       -NotePropertyValue ([Math]::Round($exitPrice, 2)) -Force
     $rec | Add-Member -NotePropertyName pnl        -NotePropertyValue ([Math]::Round($pnl, 2)) -Force
     $rec | Add-Member -NotePropertyName r_multiple -NotePropertyValue $rMult -Force
     $rec | Add-Member -NotePropertyName hold_days  -NotePropertyValue $holdDays -Force
     $rec | Add-Member -NotePropertyName outcome    -NotePropertyValue $outcome -Force
+    if ($null -ne $extra) { foreach ($k in $extra.Keys) { $rec | Add-Member -NotePropertyName $k -NotePropertyValue $extra[$k] -Force } }
 
     $j.closed += $rec
     Save-Journal $j
@@ -233,6 +242,106 @@ function Get-ExitAllocation($openRecords, $entryOrders, [string]$symbol, [string
     return $out
 }
 
+# ── Exit-fill recovery (2026-12-09) ──────────────────────────────────────────
+# Root cause: a protective OCO / bracket leg that fills BETWEEN cycles never reaches
+# Sync-ClosedTrades. Pass 1 only reads legs under a filled bracket ENTRY; pass 2 only
+# reads top-level orders with status "filled" -- but a filled stop leg of a re-planted
+# OCO (PROTECT_AGGR_*) sits under a CANCELED parent. The row then looked like "position
+# not held" and Reconcile-Journal orphaned it (MSFT 2026-12-08, MS 2026-12-09), dropping
+# the trade out of the closed stats that the avg-R sizing reads.
+#
+# Resolve-JournalExitFills: PURE. Given Alpaca orders (nested=true, any status) for the
+# row's symbol, find the exit fill(s) for that row:
+#   - closing side only (buy for a short row, sell for a long row), filled_qty > 0,
+#     filled at/after the row's opened_at, order id not in $excludeIds (already booked);
+#   - bracket / OCO legs are flattened, so a filled stop or TP leg counts;
+#   - fills are taken oldest-first until they cover the row's qty, qty-weighted average
+#     price (several partial fills / several orders are fine);
+#   - if the fills do NOT cover the row qty exactly, nothing is booked (NotFound).
+# Entry price comes from the matching filled entry order (what Sync-ClosedTrades uses),
+# falling back to the journal entry. Returns @{ Status = Found | NotFound; ... }.
+function Resolve-JournalExitFills($orders, $row, $excludeIds = @()) {
+    $entrySide = [string]$row.side
+    $exitSide  = if ($entrySide -eq "buy") { "sell" } else { "buy" }
+    $opened    = _Journal-AsUtc $row.opened_at
+    $rowQty    = [int]$row.qty
+    $excl      = @($excludeIds | Where-Object { $_ })
+
+    $flat = @()
+    foreach ($o in @($orders)) {
+        if ($null -eq $o) { continue }
+        $flat += $o
+        foreach ($l in @($o.legs)) { if ($null -ne $l) { $flat += $l } }
+    }
+    $flat = @($flat | Where-Object { -not $_.symbol -or $_.symbol -eq $row.symbol })
+
+    # Matching entry order (closest submission to the row's opened_at, within 10 min).
+    $entryOrd = $null; $best = [double]::MaxValue
+    foreach ($o in $flat) {
+        if ($o.side -ne $entrySide -or -not $o.filled_avg_price -or [double]$o.filled_qty -le 0) { continue }
+        $ts = if ($o.submitted_at) { $o.submitted_at } else { $o.created_at }
+        if (-not $ts) { continue }
+        $d = [Math]::Abs(((_Journal-AsUtc $ts) - $opened).TotalMinutes)
+        if ($d -le 10 -and $d -lt $best) { $best = $d; $entryOrd = $o }
+    }
+
+    $seen = @{}; $cands = @()
+    foreach ($o in $flat) {
+        if ($o.side -ne $exitSide) { continue }
+        if (-not $o.filled_avg_price -or -not $o.filled_at) { continue }
+        if ([double]$o.filled_qty -le 0) { continue }
+        if ((_Journal-AsUtc $o.filled_at) -lt $opened) { continue }
+        if ($o.id -and ($excl -contains $o.id)) { continue }
+        if ($o.id) { if ($seen.ContainsKey($o.id)) { continue }; $seen[$o.id] = $true }
+        $cands += $o
+    }
+    if ($cands.Count -eq 0) {
+        return [pscustomobject]@{ Status = "NotFound"; Reason = "no filled $exitSide order since opened_at" }
+    }
+    $cands = @($cands | Sort-Object { _Journal-AsUtc $_.filled_at })
+
+    $sumQty = 0.0; $sumVal = 0.0; $used = @(); $lastAt = $null
+    foreach ($c in $cands) {
+        if ($sumQty -ge $rowQty) { break }
+        $take = [Math]::Min([double]$c.filled_qty, $rowQty - $sumQty)
+        $sumQty += $take; $sumVal += $take * [double]$c.filled_avg_price
+        $used += $c; $lastAt = $c.filled_at
+    }
+    if ($sumQty -lt $rowQty) {
+        return [pscustomobject]@{ Status = "NotFound"; Reason = ("exit fills cover {0} of {1} shares" -f $sumQty, $rowQty) }
+    }
+    $labels = @($used | ForEach-Object {
+        switch ([string]$_.type) {
+            { $_ -in @("stop","stop_limit","trailing_stop") } { "stop leg"; break }
+            "limit"  { "TP leg"; break }
+            "market" { "market close"; break }
+            default  { "exit order" }
+        } } | Select-Object -Unique)
+    $label = if ($labels.Count -eq 1) { $labels[0] } else { "multiple fills: " + ($labels -join " + ") }
+    $tag = ""
+    if ($entryOrd -and $entryOrd.client_order_id) { $tag = ([string]$entryOrd.client_order_id -split "_")[0] }
+    return [pscustomobject]@{
+        Status = "Found"; Qty = $rowQty; ExitPrice = [Math]::Round($sumVal / $sumQty, 4); FilledAt = $lastAt
+        Leg = $label; OrderIds = @($used | ForEach-Object { $_.id } | Where-Object { $_ })
+        EntryPrice = $(if ($entryOrd) { [double]$entryOrd.filled_avg_price } else { [double]$row.entry })
+        EntryFromFill = [bool]$entryOrd; EntryTag = $tag
+    }
+}
+
+# Looks the row's exit up in Alpaca and returns Resolve-JournalExitFills' result, or
+# @{ Status = "Error" } when the API call failed (caller must keep the row OPEN).
+function Get-JournalExitFromAlpaca($cfg, $row, $excludeIds = @()) {
+    try {
+        $after = (_Journal-AsUtc $row.opened_at).AddMinutes(-10).ToString("yyyy-MM-ddTHH:mm:ssZ")
+        $path  = "/v2/orders?status=closed&symbols={0}&after={1}&direction=asc&limit=500&nested=true" -f [uri]::EscapeDataString([string]$row.symbol), $after
+        $raw   = Invoke-AlpacaApi $cfg "GET" $path
+        if (Test-AlpacaLastCallFailed) { return [pscustomobject]@{ Status = "Error"; Reason = "orders API call failed" } }
+        return (Resolve-JournalExitFills @($raw | Where-Object { $_ }) $row $excludeIds)
+    } catch {
+        return [pscustomobject]@{ Status = "Error"; Reason = $_.Exception.Message }
+    }
+}
+
 # Drops journal 'open' rows for symbols the account no longer holds.
 #
 # Complete-JournalEntry only fires from Sync-ClosedTrades, which works a 30-day
@@ -247,6 +356,18 @@ function Get-ExitAllocation($openRecords, $entryOrders, [string]$symbol, [string
 # rather than 'closed' -- their exit price and P&L are unrecoverable, and
 # inventing them would poison expectancy stats.
 #
+# EXIT-FILL RECOVERY (optional $FillLookup scriptblock, row -> @{Status=Found|NotFound|Error}):
+# before orphaning, look for the row's real exit fill(s) in Alpaca.
+#   Found    -> book the row as CLOSED via Complete-JournalEntry (real exit price/time, pnl,
+#               R from the ORIGINAL journal stop, same WIN/LOSS/SCRATCH rule), log
+#               "[JOURNAL] SYM booked exit from Alpaca fill P (leg)", and queue the booking in
+#               $script:ReconcileBooked so the caller can feed ticker memory / counters.
+#   NotFound -> orphan exactly as before.
+#   Error    -> API failure: the row stays OPEN and is retried next cycle (never orphan or
+#               close on an error).
+# Only a symbol with exactly ONE open row is looked up (a base + PYRA pair would need a FIFO
+# split); those rows fall back to the old orphan behavior. No $FillLookup => unchanged.
+#
 # GRACE PERIOD is load-bearing. Add-JournalEntry runs when the entry ORDER is
 # submitted, but a swing entry is a GTC bracket that may not fill for hours or
 # days -- so a brand-new row legitimately has no position behind it yet. Without
@@ -258,7 +379,9 @@ function Get-ExitAllocation($openRecords, $entryOrders, [string]$symbol, [string
 #
 # $heldSymbols = $null means "positions unknown" (API failure): orphan NOTHING.
 # Pass @() only for a confirmed-flat book.
-function Reconcile-Journal($heldSymbols, [int]$graceDays = 2) {
+# Returns the number of rows ORPHANED; booked rows are in $script:ReconcileBooked.
+function Reconcile-Journal($heldSymbols, [int]$graceDays = 2, $FillLookup = $null) {
+    $script:ReconcileBooked = @()
     if ($null -eq $heldSymbols) {
         Write-Host "  [JOURNAL] held positions unknown -- skipping orphan reconcile" -ForegroundColor DarkYellow
         return 0
@@ -275,6 +398,42 @@ function Reconcile-Journal($heldSymbols, [int]$graceDays = 2) {
         $age -ge $graceDays
     })
     if ($orphans.Count -eq 0) { return 0 }
+
+    if ($null -ne $FillLookup) {
+        $keyOf = { param($r) "{0}|{1}" -f $r.symbol, (_Journal-AsUtc $r.opened_at).Ticks }
+        $drop = @{}   # rows that are booked or kept open: not orphaned
+        foreach ($o in $orphans) {
+            if (@($j.open | Where-Object { $_.symbol -eq $o.symbol }).Count -ne 1) { continue }
+            $res = $null
+            try { $res = & $FillLookup $o } catch { $res = [pscustomobject]@{ Status = "Error"; Reason = $_.Exception.Message } }
+            if ($null -eq $res -or $res.Status -eq "Error") {
+                Write-Host ("  [JOURNAL] {0,-6} exit lookup failed ({1}) -- row kept OPEN, retry next cycle" -f `
+                    $o.symbol, $(if ($res) { $res.Reason } else { "no result" })) -ForegroundColor DarkYellow
+                $drop[(& $keyOf $o)] = $true; continue
+            }
+            if ($res.Status -ne "Found") {
+                Write-Host ("  [JOURNAL] {0,-6} no matching Alpaca exit fill ({1}) -- orphaning" -f $o.symbol, $res.Reason) -ForegroundColor DarkYellow
+                continue
+            }
+            $dir = if ([string]$o.side -eq "buy") { 1.0 } else { -1.0 }
+            $pnl = [Math]::Round($dir * ([double]$res.ExitPrice - [double]$res.EntryPrice) * [int]$o.qty, 2)
+            $note = "booked from Alpaca fill {0:F2} ({1}) by Reconcile-Journal; exit order(s) {2}; entry {3:F4}{4}. Stop kept at original {5} for R." -f `
+                [double]$res.ExitPrice, $res.Leg, (@($res.OrderIds) -join ","), [double]$res.EntryPrice, $(if ($res.EntryFromFill) { " (entry fill)" } else { " (journal entry; no entry fill found)" }), $o.stop
+            $rec = Complete-JournalEntry -symbol $o.symbol -exitPrice ([double]$res.ExitPrice) -pnl $pnl -qty ([int]$o.qty) `
+                       -openedAt $o.opened_at -closedAt $res.FilledAt `
+                       -extra @{ exit_source = "alpaca_fill"; exit_leg = [string]$res.Leg; exit_order_ids = @($res.OrderIds); correction_note = $note }
+            if ($null -eq $rec) { continue }
+            $drop[(& $keyOf $o)] = $true
+            Write-Host ("  [JOURNAL] {0} booked exit from Alpaca fill {1:F2} ({2})" -f $o.symbol, [double]$res.ExitPrice, $res.Leg) -ForegroundColor DarkCyan
+            $script:ReconcileBooked += [pscustomobject]@{ Row = $rec; Fill = $res; Pnl = $pnl }
+        }
+        if ($drop.Count -gt 0) {
+            $orphans = @($orphans | Where-Object { -not $drop.ContainsKey((& $keyOf $_)) })
+            $j = Load-Journal      # Complete-JournalEntry saved; never write back a stale copy
+            $orphans = @($j.open | Where-Object { $o2 = $_; @($orphans | Where-Object { (& $keyOf $_) -eq (& $keyOf $o2) }).Count -gt 0 })
+        }
+        if ($orphans.Count -eq 0) { return 0 }
+    }
 
     if ($null -eq $j.PSObject.Properties['orphaned']) {
         $j | Add-Member -NotePropertyName orphaned -NotePropertyValue @() -Force
