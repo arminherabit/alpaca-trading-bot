@@ -121,7 +121,7 @@
   "equity_at_open_date": "2026-12-08",
   "last_review_week": "2026-W50",
   "pyramided_syms": [],
-  "aggr_halted": true,
+  "aggr_halted": false,
   "aggr_day": "2026-12-08",
   "aggr_trades_today": 0,
   "aggr_dry_entered": [],
