@@ -80,6 +80,97 @@ function Get-AggrStockSize {
     }
 }
 
+# ── Average-R edge sizing (flag aggr.avg_r_sizing_enabled, default OFF) ─────
+# Fixes the AGSW sizing lookup bug: closed AGSW trades land in ticker-memory
+# strategy_stats under "AGSW", but entry sizing looked up the SETUP name
+# (RALLYF/BRKDN/PULLBK/BRKOUT) via the legacy win-rate ladder Get-StrategyEdge,
+# so shorts were always "cold-start" 0.75x and PULLBK/BRKOUT longs inherited the
+# legacy bot's record. With the flag ON, the edge comes from AGSW's OWN closed
+# journal rows (opened_at >= aggr.avg_r_since, the 2026-10-27 go-live; the
+# journal is the ground truth), bucketed by setup + entry regime, scored by the
+# AVERAGE R per trade (a win-rate ladder is wrong for a 3.5R target, whose
+# breakeven win rate is ~22%).
+#   bucket: setup|regime if n >= min_sample, else setup if n >= min_sample, else cold 1.0x
+#   ladder: avgR <= -0.30 -> 0.50x; < 0 -> 0.75x; < 0.30 -> 1.0x;
+#           >= 0.30 and n >= 15 -> 1.25x (else 1.0x); hard cap 1.25x
+# The effective-risk cap (max_risk_pct_cap) in Get-AggrStockSize still applies.
+# Any read/parse error => 1.0x (fail open, never throws). Flag OFF => the legacy
+# Get-StrategyEdge path runs exactly as before. Rollback: avg_r_sizing_enabled=false.
+function Test-AggrAvgRSizingOn($a) {
+    return ($null -ne $a -and $null -ne $a.avg_r_sizing_enabled -and [bool]$a.avg_r_sizing_enabled)
+}
+
+function Get-AggrAvgRCfg($a) {
+    function _num($v, [double]$d) { if ($null -ne $v) { try { return [double]$v } catch {} }; return $d }
+    $since = [datetime]::Parse("2026-10-27T00:00:00Z", [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+    if ($null -ne $a -and $null -ne $a.avg_r_since -and [string]$a.avg_r_since -ne "") {
+        try { $since = _Journal-AsUtc $a.avg_r_since } catch {}
+    }
+    return [pscustomobject]@{
+        MinSample   = [int](_num $(if ($null -ne $a) { $a.avg_r_min_sample } else { $null }) 8)
+        Since       = $since
+        CutAt       = (_num $(if ($null -ne $a) { $a.avg_r_cut_at } else { $null }) -0.30)
+        CutMult     = (_num $(if ($null -ne $a) { $a.avg_r_cut_mult } else { $null }) 0.50)
+        NegMult     = (_num $(if ($null -ne $a) { $a.avg_r_neg_mult } else { $null }) 0.75)
+        UpAt        = (_num $(if ($null -ne $a) { $a.avg_r_up_at } else { $null }) 0.30)
+        UpMinSample = [int](_num $(if ($null -ne $a) { $a.avg_r_up_min_sample } else { $null }) 15)
+        UpMult      = (_num $(if ($null -ne $a) { $a.avg_r_up_mult } else { $null }) 1.25)
+        MaxMult     = (_num $(if ($null -ne $a) { $a.avg_r_max_mult } else { $null }) 1.25)
+    }
+}
+
+# Pure: AGSW closed rows (since go-live, not excluded/retired, numeric r_multiple)
+# grouped into "SETUP|REGIME" and "SETUP" buckets -> @{ key = @{ N; SumR; AvgR } }.
+function Get-AggrAvgRBuckets($closedRows, [datetime]$since) {
+    $b = @{}
+    foreach ($r in @($closedRows)) {
+        if ($null -eq $r -or $null -eq $r.opened_at -or $null -eq $r.r_multiple -or [string]::IsNullOrEmpty([string]$r.strategy)) { continue }
+        if (($null -ne $r.excluded_from_results -and [bool]$r.excluded_from_results) -or ($null -ne $r.retired -and [bool]$r.retired)) { continue }
+        $opened = _Journal-AsUtc $r.opened_at
+        if ($opened -lt $since) { continue }
+        $rm = [double]$r.r_multiple
+        $setup = ([string]$r.strategy).ToUpperInvariant()
+        $keys = @($setup)
+        if (-not [string]::IsNullOrEmpty([string]$r.regime)) { $keys += ("{0}|{1}" -f $setup, ([string]$r.regime).ToUpperInvariant()) }
+        foreach ($k in $keys) {
+            if (-not $b.ContainsKey($k)) { $b[$k] = [pscustomobject]@{ N = 0; SumR = 0.0; AvgR = 0.0 } }
+            $b[$k].N++; $b[$k].SumR += $rm; $b[$k].AvgR = [Math]::Round($b[$k].SumR / $b[$k].N, 4)
+        }
+    }
+    return $b
+}
+
+# Pure ladder.
+function Get-AggrAvgRMult([double]$avgR, [int]$n, $c) {
+    $m = if ($avgR -le $c.CutAt) { $c.CutMult }
+         elseif ($avgR -lt 0) { $c.NegMult }
+         elseif ($avgR -ge $c.UpAt -and $n -ge $c.UpMinSample) { $c.UpMult }
+         else { 1.0 }
+    return [Math]::Min([double]$m, [double]$c.MaxMult)
+}
+
+# Returns @{ Mult; Bucket; N; AvgR; Reason }. $closedRows optional (defaults to the
+# journal's closed rows). Never throws: any error => 1.0x "error".
+function Get-AggrAvgREdge($a, [string]$setup, [string]$regime, $closedRows = $null) {
+    try {
+        $c = Get-AggrAvgRCfg $a
+        if ($null -eq $closedRows) { $closedRows = @((Load-Journal).closed) }
+        $b = Get-AggrAvgRBuckets $closedRows $c.Since
+        $s = ([string]$setup).ToUpperInvariant(); $rk = "{0}|{1}" -f $s, ([string]$regime).ToUpperInvariant()
+        foreach ($k in @($rk, $s)) {
+            if ($b.ContainsKey($k) -and $b[$k].N -ge $c.MinSample) {
+                $m = Get-AggrAvgRMult $b[$k].AvgR $b[$k].N $c
+                return [pscustomobject]@{ Mult = $m; Bucket = $k; N = [int]$b[$k].N; AvgR = [Math]::Round($b[$k].AvgR, 3); Reason = "avg-R" }
+            }
+        }
+        $n = if ($b.ContainsKey($s)) { [int]$b[$s].N } else { 0 }
+        $ar = if ($b.ContainsKey($s)) { [Math]::Round($b[$s].AvgR, 3) } else { $null }
+        return [pscustomobject]@{ Mult = 1.0; Bucket = "cold"; N = $n; AvgR = $ar; Reason = "sample<$($c.MinSample)" }
+    } catch {
+        return [pscustomobject]@{ Mult = 1.0; Bucket = "error"; N = 0; AvgR = $null; Reason = "error: $($_.Exception.Message)" }
+    }
+}
+
 function Get-AggrCallSize([double]$equity, [double]$limitPrice, $a, [double]$ddMult = 1.0) {
     $budget = $equity * [double]$a.call_premium_pct / 100.0 * $ddMult
     $n = if ($limitPrice -gt 0) { [Math]::Floor($budget / ($limitPrice * 100.0)) } else { 0 }
@@ -1036,7 +1127,13 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
 
         # Instrument
         $edge = 1.0
-        if ($cfg.adaptive_sizing) { try { $edge = (Get-StrategyEdge $sig.Strategy ([string]$regime.Regime)).Mult } catch {} }
+        if (Test-AggrAvgRSizingOn $a) {
+            $er = Get-AggrAvgREdge $a $sig.Strategy ([string]$regime.Regime)
+            $edge = [double]$er.Mult
+            $rec.edge = @{ bucket = $er.Bucket; n = $er.N; avg_r = $er.AvgR; mult = $edge }
+            Write-Host ("  [AGGR][EDGE] {0,-6} {1} {2} bucket={3} n={4} avgR={5} mult={6}" -f $sym, $sig.Strategy, [string]$regime.Regime, $er.Bucket, $er.N, $(if ($null -ne $er.AvgR) { "{0:+0.00;-0.00}" -f [double]$er.AvgR } else { "n/a" }), $edge) -ForegroundColor DarkGray
+        }
+        elseif ($cfg.adaptive_sizing) { try { $edge = (Get-StrategyEdge $sig.Strategy ([string]$regime.Regime)).Mult } catch {} }
         $instrument = "stock"; $callReason = Test-AggrCallEligible $sig $regime.Regime ([double]$rs) $a $dd $callCount
         $pick = $null; $callSize = $null; $limit = 0
         if ($null -eq $callReason) {
