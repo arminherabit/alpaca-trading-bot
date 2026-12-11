@@ -1,19 +1,6 @@
 {
   "open": [
     {
-      "opened_at": "2026-11-17T15:10:30.4973067Z",
-      "symbol": "OXY",
-      "strategy": "RALLYF",
-      "side": "sell",
-      "entry": 57.63,
-      "stop": 59.78,
-      "qty": 410,
-      "risk_usd": 881.5,
-      "confidence": 80,
-      "regime": "BEAR",
-      "reason": "EMA20 rally rejection (trendQ 0.16 ATR, RS -4.2%)"
-    },
-    {
       "opened_at": "2026-11-12T15:00:55.8149086Z",
       "symbol": "GLD",
       "strategy": "BRKDN",
@@ -940,6 +927,31 @@
       "hold_days": 3,
       "outcome": "SCRATCH",
       "correction_note": "booked manually 2026-12-09: bracket/OCO breakeven stop leg filled between cycles at the open (buy-to-cover 92 @ 170.40, order 9d714f6e, fill 2026-12-09T14:45:26Z); reconcile had orphaned the row ('exit never journaled'). Actual entry fill 170.44 (journal entry 170.41), realized about +3.68 from fills; pnl/R here use journal entry per template. Stop kept at original 181.2 for R. Armin approved."
+    },
+    {
+      "opened_at": "2026-11-17T15:10:30.4973067Z",
+      "symbol": "OXY",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 57.63,
+      "stop": 59.78,
+      "qty": 410,
+      "risk_usd": 881.5,
+      "confidence": 80,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 0.16 ATR, RS -4.2%)",
+      "closed_at": "2026-12-11T14:37:50Z",
+      "exit": 50.13,
+      "pnl": 3078.31,
+      "r_multiple": 3.49,
+      "hold_days": 18,
+      "outcome": "WIN",
+      "exit_source": "alpaca_fill",
+      "correction_note": "booked from Alpaca fill 50.13 (TP leg) by Reconcile-Journal; exit order(s) 6a6b5c01-6691-4805-984b-d7921ae6a8cc; entry 57.6381 (entry fill). Stop kept at original 59.78 for R.",
+      "exit_order_ids": [
+        "6a6b5c01-6691-4805-984b-d7921ae6a8cc"
+      ],
+      "exit_leg": "TP leg"
     }
   ],
   "orphaned": [
