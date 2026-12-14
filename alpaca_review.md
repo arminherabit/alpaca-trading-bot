@@ -280,3 +280,21 @@ No closed trades this week.
 
 **By regime:** BEAR 1/3 $1651.75 | RANGING 0/1 $-412.53
 
+
+## Week ending 2026-12-13
+
+| Metric | Value |
+|---|---|
+| Trades | 4 (3W / 1L, 75%) |
+| Net P&L | $2712.31 |
+| Profit factor | 8.01 |
+| Expectancy / trade | $678.08 |
+| Avg R | 0.74 |
+| Avg hold | 6.8 days |
+| Best | OXY RALLYF $3078.31 (3.49R) |
+| Worst | RKT BRKOUT $-386.9 (-0.57R) |
+
+**By strategy:** BRKDN 1/1 $19.98 | BRKOUT 0/1 $-386.9 | RALLYF 2/2 $3079.23
+
+**By regime:** BEAR 3/3 $3099.21 | RANGING 0/1 $-386.9
+
