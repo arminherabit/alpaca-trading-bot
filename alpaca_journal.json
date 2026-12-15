@@ -53,19 +53,6 @@
       "reason": "20d-low breakdown (ext 0.00 ATR, volPace 1.7x, RS -2.1%)"
     },
     {
-      "opened_at": "2026-12-02T15:14:50.1917095Z",
-      "symbol": "ABBV",
-      "strategy": "PULLBK",
-      "side": "buy",
-      "entry": 290.21,
-      "stop": 280.79,
-      "qty": 44,
-      "risk_usd": 414.48,
-      "confidence": 95,
-      "regime": "RANGING",
-      "reason": "EMA20 pullback reclaim (trendQ 1.04 ATR, RS +3.5%)"
-    },
-    {
       "opened_at": "2026-12-03T14:54:13.9656638Z",
       "symbol": "BAC",
       "strategy": "RALLYF",
@@ -952,6 +939,31 @@
         "6a6b5c01-6691-4805-984b-d7921ae6a8cc"
       ],
       "exit_leg": "TP leg"
+    },
+    {
+      "opened_at": "2026-12-02T15:14:50.1917095Z",
+      "symbol": "ABBV",
+      "strategy": "PULLBK",
+      "side": "buy",
+      "entry": 290.21,
+      "stop": 280.79,
+      "qty": 44,
+      "risk_usd": 414.48,
+      "confidence": 95,
+      "regime": "RANGING",
+      "reason": "EMA20 pullback reclaim (trendQ 1.04 ATR, RS +3.5%)",
+      "closed_at": "2026-12-15T14:47:13Z",
+      "exit": 283.96,
+      "pnl": -256.52,
+      "r_multiple": -0.62,
+      "hold_days": 9,
+      "outcome": "LOSS",
+      "exit_source": "alpaca_fill",
+      "exit_leg": "stop leg",
+      "exit_order_ids": [
+        "11217075-2115-4a73-9883-a2ae6cbdb609"
+      ],
+      "correction_note": "booked from Alpaca fill 283.96 (stop leg) by Reconcile-Journal; exit order(s) 11217075-2115-4a73-9883-a2ae6cbdb609; entry 289.7900 (entry fill). Stop kept at original 280.79 for R."
     }
   ],
   "orphaned": [

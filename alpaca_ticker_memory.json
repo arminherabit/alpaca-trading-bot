@@ -101,26 +101,28 @@
       "added_count": 18
     },
     "ABBV": {
-      "trades": 3,
+      "trades": 4,
       "wins": 2,
-      "losses": 1,
-      "total_pnl": 339.39,
-      "avg_pnl": 113.13,
-      "win_rate": 0.667,
-      "score": 1.7,
-      "consecutive_losses": 0,
+      "losses": 2,
+      "total_pnl": 82.87,
+      "avg_pnl": 20.72,
+      "win_rate": 0.5,
+      "score": 1.2,
+      "consecutive_losses": 1,
       "best_strategy": "",
       "strategy_wins": {
         "EMA": 0,
         "BRKOUT": 1,
-        "PULLBK": 1
+        "PULLBK": 1,
+        "AGSW": 0
       },
       "strategy_trades": {
         "EMA": 1,
         "BRKOUT": 1,
-        "PULLBK": 1
+        "PULLBK": 1,
+        "AGSW": 1
       },
-      "last_trade": "2026-07-31T06:50:27.3628342-07:00",
+      "last_trade": "2026-12-15T06:49:50.4451887-08:00",
       "added_count": 16
     },
     "AMZN": {
@@ -1034,9 +1036,9 @@
       "added_count": 0
     }
   },
-  "last_updated": "2026-12-14T07:12:27.0515683-08:00",
+  "last_updated": "2026-12-15T06:49:50.4653918-08:00",
   "last_screened": "2026-12-14T07:12:27.0408538-08:00",
-  "total_trades": 96,
+  "total_trades": 97,
   "strategy_stats": {
     "EMA": {
       "trades": 17,
@@ -1088,15 +1090,15 @@
       "profit_factor": 0.34
     },
     "AGSW": {
-      "trades": 16,
+      "trades": 17,
       "wins": 3,
-      "losses": 13,
-      "total_pnl": 2608.44,
-      "win_rate": 0.188,
-      "avg_pnl": 163.03,
+      "losses": 14,
+      "total_pnl": 2351.92,
+      "win_rate": 0.176,
+      "avg_pnl": 138.35,
       "gross_profit": 9431.0,
-      "gross_loss": 6824.0,
-      "profit_factor": 1.38
+      "gross_loss": 7081.0,
+      "profit_factor": 1.33
     }
   },
   "hour_stats": {
@@ -1131,15 +1133,15 @@
       "profit_factor": 0.08
     },
     "9": {
-      "trades": 36,
+      "trades": 37,
       "wins": 13,
-      "losses": 23,
-      "total_pnl": -980.38,
-      "win_rate": 0.361,
-      "avg_pnl": -27.23,
+      "losses": 24,
+      "total_pnl": -1236.9,
+      "win_rate": 0.351,
+      "avg_pnl": -33.43,
       "gross_profit": 6365.0,
-      "gross_loss": 6018.0,
-      "profit_factor": 1.06
+      "gross_loss": 6275.0,
+      "profit_factor": 1.01
     },
     "10": {
       "trades": 9,
@@ -1199,14 +1201,14 @@
   },
   "regime_stats": {
     "RANGING": {
-      "trades": 3,
+      "trades": 4,
       "wins": 0,
-      "losses": 3,
-      "total_pnl": -787.78,
+      "losses": 4,
+      "total_pnl": -1044.3,
       "win_rate": 0.0,
-      "avg_pnl": -262.59,
+      "avg_pnl": -261.08,
       "gross_profit": 0.0,
-      "gross_loss": 789.0,
+      "gross_loss": 1046.0,
       "profit_factor": 0.0
     },
     "NEUTRAL": {
@@ -1333,14 +1335,14 @@
       "profit_factor": 3.88
     },
     "AGSW|RANGING": {
-      "trades": 2,
+      "trades": 3,
       "wins": 0,
-      "losses": 2,
-      "total_pnl": -786.06,
+      "losses": 3,
+      "total_pnl": -1042.58,
       "win_rate": 0.0,
-      "avg_pnl": -393.03,
+      "avg_pnl": -347.53,
       "gross_profit": 0.0,
-      "gross_loss": 787.0,
+      "gross_loss": 1044.0,
       "profit_factor": 0.0
     }
   }
