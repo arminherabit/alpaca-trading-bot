@@ -1,9 +1,9 @@
 {
   "trades_today": 0,
   "wins": 0,
-  "losses": 1,
-  "pnl_today": -256.52,
-  "last_scan": "2026-12-15T13:01:42.5101711-08:00",
+  "losses": 0,
+  "pnl_today": 0.0,
+  "last_scan": "2026-12-16T06:28:18.1794514-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-15",
   "active_watchlist": [
