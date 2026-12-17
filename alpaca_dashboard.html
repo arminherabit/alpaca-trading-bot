@@ -91,27 +91,27 @@
   <h1>&#9650; ALPACA TRADING DASHBOARD</h1>
   <div class="badges">
     <span class="badge" style="color:#d29922; border-color:#d29922;">PAPER TRADING</span>
-    <span class="badge" style="color:#8b949e;  border-color:#8b949e;">CLOSED</span>
-    <span class="badge" style="color:var(--sub); border-color:var(--border);">Opens Thu 6:30 AM</span>
+    <span class="badge" style="color:#3fb950;  border-color:#3fb950;">OPEN</span>
+    <span class="badge" style="color:var(--sub); border-color:var(--border);">Closes 1:00 PM</span>
   </div>
-  <span class="gen-time">Generated: 2026-12-17 06:24:42 &nbsp;|&nbsp; Auto-refresh: 30s</span>
+  <span class="gen-time">Generated: 2026-12-17 06:33:52 &nbsp;|&nbsp; Auto-refresh: 30s</span>
 </header>
 
 <!-- Account Stats -->
 <div class="grid-top">
   <div class="stat-card">
     <div class="label">Equity</div>
-    <div class="value blue">$104,820.15</div>
+    <div class="value blue">$104,639.34</div>
     <div class="sub">Paper account</div>
   </div>
   <div class="stat-card">
     <div class="label">Day P&amp;L</div>
-    <div class="value red">$-734.67</div>
-    <div class="sub">-0.7%</div>
+    <div class="value red">$-915.48</div>
+    <div class="sub">-0.87%</div>
   </div>
   <div class="stat-card">
     <div class="label">Buying Power</div>
-    <div class="value">$334,256.70</div>
+    <div class="value">$333,316.52</div>
     <div class="sub">Cash: $175,673.38</div>
   </div>
   <div class="stat-card">
@@ -157,7 +157,7 @@
 </footer>
 
 <script>
-const positions = [{"symbol":"BAC","side":"short","qty":-444.0,"entry":47.63,"current":45.28,"stop":47.58,"target":40.0,"rr":152.6,"unrlPnl":1043.4,"unrlPct":4.93,"projProfit":-3387.72,"projLoss":-22.2,"pctToTarget":11.66,"pctToStop":5.08,"progress":30,"value":-20104.32},{"symbol":"GLD","side":"short","qty":-64.0,"entry":354.6,"current":335.9,"stop":354.25,"target":306.83,"rr":136.49,"unrlPnl":1196.8,"unrlPct":5.27,"projProfit":-3057.28,"projLoss":-22.4,"pctToTarget":8.65,"pctToStop":5.46,"progress":39,"value":-21497.6},{"symbol":"GOOGL","side":"short","qty":-44.0,"entry":289.255455,"current":270.7,"stop":295.04,"target":218.68,"rr":12.2,"unrlPnl":816.44,"unrlPct":6.42,"projProfit":-3105.32,"projLoss":-254.52,"pctToTarget":19.22,"pctToStop":8.99,"progress":32,"value":-11910.8},{"symbol":"SOXX","side":"short","qty":-58.0,"entry":154.520345,"current":141.37,"stop":154.37,"target":100.94,"rr":356.38,"unrlPnl":762.72,"unrlPct":8.51,"projProfit":-3107.66,"projLoss":-8.72,"pctToTarget":28.6,"pctToStop":9.2,"progress":24,"value":-8199.46},{"symbol":"UNH","side":"short","qty":-27.0,"entry":388.838148,"current":338.5,"stop":388.45,"target":317.36,"rr":184.15,"unrlPnl":1359.13,"unrlPct":12.95,"projProfit":-1929.91,"projLoss":-10.48,"pctToTarget":6.25,"pctToStop":14.76,"progress":70,"value":-9139.5}];
+const positions = [{"symbol":"BAC","side":"short","qty":-444.0,"entry":47.63,"current":45.3199,"stop":47.58,"target":40.0,"rr":152.6,"unrlPnl":1025.68,"unrlPct":4.85,"projProfit":-3387.72,"projLoss":-22.2,"pctToTarget":11.74,"pctToStop":4.99,"progress":30,"value":-20122.04},{"symbol":"GLD","side":"short","qty":-64.0,"entry":354.6,"current":336.075,"stop":354.25,"target":306.83,"rr":136.49,"unrlPnl":1185.6,"unrlPct":5.22,"projProfit":-3057.28,"projLoss":-22.4,"pctToTarget":8.7,"pctToStop":5.41,"progress":38,"value":-21508.8},{"symbol":"GOOGL","side":"short","qty":-44.0,"entry":289.255455,"current":272.1,"stop":295.04,"target":218.68,"rr":12.2,"unrlPnl":754.84,"unrlPct":5.93,"projProfit":-3105.32,"projLoss":-254.52,"pctToTarget":19.63,"pctToStop":8.43,"progress":30,"value":-11972.4},{"symbol":"SOXX","side":"short","qty":-58.0,"entry":154.520345,"current":143.02,"stop":154.37,"target":100.94,"rr":356.38,"unrlPnl":667.02,"unrlPct":7.44,"projProfit":-3107.66,"projLoss":-8.72,"pctToTarget":29.42,"pctToStop":7.94,"progress":21,"value":-8295.16},{"symbol":"UNH","side":"short","qty":-27.0,"entry":388.838148,"current":339.17,"stop":388.45,"target":317.36,"rr":184.15,"unrlPnl":1341.04,"unrlPct":12.77,"projProfit":-1929.91,"projLoss":-10.48,"pctToTarget":6.43,"pctToStop":14.53,"progress":69,"value":-9157.59}];
 const closed    = [];
 function fmt(n, d=2) {
   return (n >= 0 ? '+' : '') + Number(n).toFixed(d);
