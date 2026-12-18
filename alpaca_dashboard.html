@@ -94,25 +94,25 @@
     <span class="badge" style="color:#3fb950;  border-color:#3fb950;">OPEN</span>
     <span class="badge" style="color:var(--sub); border-color:var(--border);">Closes 1:00 PM</span>
   </div>
-  <span class="gen-time">Generated: 2026-12-18 07:12:48 &nbsp;|&nbsp; Auto-refresh: 30s</span>
+  <span class="gen-time">Generated: 2026-12-18 07:24:43 &nbsp;|&nbsp; Auto-refresh: 30s</span>
 </header>
 
 <!-- Account Stats -->
 <div class="grid-top">
   <div class="stat-card">
     <div class="label">Equity</div>
-    <div class="value blue">$103,735.55</div>
+    <div class="value blue">$103,499.92</div>
     <div class="sub">Paper account</div>
   </div>
   <div class="stat-card">
     <div class="label">Day P&amp;L</div>
-    <div class="value green">$616.21</div>
-    <div class="sub">+0.6%</div>
+    <div class="value green">$380.58</div>
+    <div class="sub">+0.37%</div>
   </div>
   <div class="stat-card">
     <div class="label">Buying Power</div>
-    <div class="value">$296,414.55</div>
-    <div class="sub">Cash: $175,673.38</div>
+    <div class="value">$295,692.83</div>
+    <div class="sub">Cash: $167,623.69</div>
   </div>
   <div class="stat-card">
     <div class="label">Trades Today</div>
@@ -121,7 +121,7 @@
   </div>
   <div class="stat-card">
     <div class="label">Open Positions</div>
-    <div class="value">5 <span style="font-size:14px;color:var(--sub)">/ 3</span></div>
+    <div class="value">6 <span style="font-size:14px;color:var(--sub)">/ 3</span></div>
     <div class="sub">Max 3 allowed</div>
   </div>
   <div class="stat-card">
@@ -157,8 +157,8 @@
 </footer>
 
 <script>
-const positions = [{"symbol":"BAC","side":"short","qty":-444.0,"entry":47.63,"current":46.4583,"stop":47.58,"target":40.0,"rr":152.6,"unrlPnl":520.23,"unrlPct":2.46,"projProfit":-3387.72,"projLoss":-22.2,"pctToTarget":13.9,"pctToStop":2.41,"progress":15,"value":-20627.49},{"symbol":"GLD","side":"short","qty":-64.0,"entry":354.6,"current":333.14,"stop":354.25,"target":306.83,"rr":136.49,"unrlPnl":1373.44,"unrlPct":6.05,"projProfit":-3057.28,"projLoss":-22.4,"pctToTarget":7.9,"pctToStop":6.34,"progress":44,"value":-21320.96},{"symbol":"GOOGL","side":"short","qty":-44.0,"entry":289.255455,"current":277.1575,"stop":295.04,"target":218.68,"rr":12.2,"unrlPnl":532.31,"unrlPct":4.18,"projProfit":-3105.32,"projLoss":-254.52,"pctToTarget":21.1,"pctToStop":6.45,"progress":23,"value":-12194.93},{"symbol":"SOXX","side":"short","qty":-58.0,"entry":154.520345,"current":143.825,"stop":154.37,"target":100.94,"rr":356.38,"unrlPnl":620.33,"unrlPct":6.92,"projProfit":-3107.66,"projLoss":-8.72,"pctToTarget":29.82,"pctToStop":7.33,"progress":20,"value":-8341.85},{"symbol":"UNH","side":"short","qty":-27.0,"entry":388.838148,"current":350.14,"stop":388.45,"target":317.36,"rr":184.15,"unrlPnl":1044.85,"unrlPct":9.95,"projProfit":-1929.91,"projLoss":-10.48,"pctToTarget":9.36,"pctToStop":10.94,"progress":54,"value":-9453.78}];
-const closed    = [];
+const positions = [{"symbol":"BAC","side":"short","qty":-444.0,"entry":47.63,"current":46.4651,"stop":47.58,"target":40.0,"rr":152.6,"unrlPnl":517.22,"unrlPct":2.45,"projProfit":-3387.72,"projLoss":-22.2,"pctToTarget":13.91,"pctToStop":2.4,"progress":15,"value":-20630.5},{"symbol":"BB","side":"long","qty":599.0,"entry":13.438548,"current":13.29,"stop":12.26,"target":17.56,"rr":3.5,"unrlPnl":-88.98,"unrlPct":-1.1,"projProfit":2468.75,"projLoss":705.95,"pctToTarget":32.13,"pctToStop":7.75,"progress":19,"value":7960.71},{"symbol":"GLD","side":"short","qty":-64.0,"entry":354.6,"current":333.1,"stop":354.25,"target":306.83,"rr":136.49,"unrlPnl":1376.0,"unrlPct":6.06,"projProfit":-3057.28,"projLoss":-22.4,"pctToTarget":7.89,"pctToStop":6.35,"progress":45,"value":-21318.4},{"symbol":"GOOGL","side":"short","qty":-44.0,"entry":289.255455,"current":279.4855,"stop":295.04,"target":218.68,"rr":12.2,"unrlPnl":429.88,"unrlPct":3.38,"projProfit":-3105.32,"projLoss":-254.52,"pctToTarget":21.76,"pctToStop":5.57,"progress":20,"value":-12297.36},{"symbol":"SOXX","side":"short","qty":-58.0,"entry":154.520345,"current":144.47,"stop":154.37,"target":100.94,"rr":356.38,"unrlPnl":582.92,"unrlPct":6.5,"projProfit":-3107.66,"projLoss":-8.72,"pctToTarget":30.13,"pctToStop":6.85,"progress":18,"value":-8379.26},{"symbol":"UNH","side":"short","qty":-27.0,"entry":388.838148,"current":350.21,"stop":388.45,"target":317.36,"rr":184.15,"unrlPnl":1042.96,"unrlPct":9.93,"projProfit":-1929.91,"projLoss":-10.48,"pctToTarget":9.38,"pctToStop":10.92,"progress":54,"value":-9455.67}];
+const closed    = [{"symbol":"BB","side":"buy","qty":"599","fillPrice":13.44,"filledAt":"07:12:57","orderType":"limit"}];
 function fmt(n, d=2) {
   return (n >= 0 ? '+' : '') + Number(n).toFixed(d);
 }
