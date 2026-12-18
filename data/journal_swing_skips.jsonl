@@ -31019,3 +31019,4 @@
 {"ts":"2026-12-17T20:27:48.8157490Z","sym":"DDOG","skip_reason":"NO_SETUP","dry_run":false,"regime":"BEAR","dd_tier":"NORMAL","heat_before":254.52,"dd_pct":-7.995}
 {"ts":"2026-12-17T20:27:49.2266324Z","sym":"IBIT","skip_reason":"NO_SETUP","dry_run":false,"regime":"BEAR","dd_tier":"NORMAL","heat_before":254.52,"dd_pct":-7.995}
 {"ts":"2026-12-17T20:27:49.8469637Z","sym":"AVGO","skip_reason":"NO_SETUP","dry_run":false,"regime":"BEAR","dd_tier":"NORMAL","heat_before":254.52,"dd_pct":-7.995}
+{"ts":"2026-12-18T14:33:31.9517150Z","be_stop":289.25,"event":"FLIP_BE","to":"RANGING","skip_reason":"SHADOW_FLIP_BE","price":277.27,"mode":"shadow","from":"BEAR","current_stop":295.04,"sym":"GOOGL","flip":"2026-12-17","order_ids":["f1a3c63d-458f-40ff-86e3-37ad441a704a"],"entry":289.255455,"qty":44}
