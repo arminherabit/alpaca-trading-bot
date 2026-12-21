@@ -27,19 +27,6 @@
       "reason": "EMA20 rally rejection (trendQ 1.16 ATR, RS -8.1%)"
     },
     {
-      "opened_at": "2026-11-16T14:50:29.8253123Z",
-      "symbol": "GOOGL",
-      "strategy": "RALLYF",
-      "side": "sell",
-      "entry": 288.96,
-      "stop": 309.42,
-      "qty": 44,
-      "risk_usd": 900.24,
-      "confidence": 95,
-      "regime": "BEAR",
-      "reason": "EMA20 rally rejection (trendQ 1.75 ATR, RS -13.7%)"
-    },
-    {
       "opened_at": "2026-11-17T20:00:34.3156227Z",
       "symbol": "UNH",
       "strategy": "BRKDN",
@@ -978,6 +965,31 @@
         "11217075-2115-4a73-9883-a2ae6cbdb609"
       ],
       "correction_note": "booked from Alpaca fill 283.96 (stop leg) by Reconcile-Journal; exit order(s) 11217075-2115-4a73-9883-a2ae6cbdb609; entry 289.7900 (entry fill). Stop kept at original 280.79 for R."
+    },
+    {
+      "opened_at": "2026-11-16T14:50:29.8253123Z",
+      "symbol": "GOOGL",
+      "strategy": "RALLYF",
+      "side": "sell",
+      "entry": 288.96,
+      "stop": 309.42,
+      "qty": 44,
+      "risk_usd": 900.24,
+      "confidence": 95,
+      "regime": "BEAR",
+      "reason": "EMA20 rally rejection (trendQ 1.75 ATR, RS -13.7%)",
+      "closed_at": "2026-12-21T14:37:06Z",
+      "exit": 296.01,
+      "pnl": -297.02,
+      "r_multiple": -0.33,
+      "hold_days": 25,
+      "outcome": "LOSS",
+      "exit_order_ids": [
+        "f1a3c63d-458f-40ff-86e3-37ad441a704a"
+      ],
+      "correction_note": "booked from Alpaca fill 296.01 (stop leg) by Reconcile-Journal; exit order(s) f1a3c63d-458f-40ff-86e3-37ad441a704a; entry 289.2555 (entry fill). Stop kept at original 309.42 for R.",
+      "exit_leg": "stop leg",
+      "exit_source": "alpaca_fill"
     }
   ],
   "orphaned": [
