@@ -65,6 +65,20 @@
       "regime": "RANGING",
       "reason": "20d-high break (ext 2.76 ATR, volPace 10.6x, RS +61.1%)",
       "shadow_ranging_block": true
+    },
+    {
+      "opened_at": "2026-12-21T15:11:07.5036501Z",
+      "symbol": "PLTR",
+      "strategy": "BRKOUT",
+      "side": "buy",
+      "entry": 207.41,
+      "stop": 189.75,
+      "qty": 39,
+      "risk_usd": 688.74,
+      "confidence": 100,
+      "regime": "RANGING",
+      "reason": "20d-high break (ext 0.13 ATR, volPace 2.6x, RS +38.9%)",
+      "shadow_ranging_block": true
     }
   ],
   "closed": [
