@@ -32304,3 +32304,23 @@
 {"ts":"2026-12-21T20:17:16.8190585Z","skip_reason":"NO_SETUP","dd_pct":-7.55,"dd_tier":"NORMAL","dry_run":false,"regime":"RANGING","heat_before":1386.05,"sym":"LRCX"}
 {"ts":"2026-12-21T20:17:17.1493390Z","skip_reason":"NO_SETUP","dd_pct":-7.55,"dd_tier":"NORMAL","dry_run":false,"regime":"RANGING","heat_before":1386.05,"sym":"TGT"}
 {"ts":"2026-12-21T20:17:17.7293285Z","skip_reason":"NO_SETUP","dd_pct":-7.55,"dd_tier":"NORMAL","dry_run":false,"regime":"RANGING","heat_before":1386.05,"sym":"ARM"}
+{"ts":"2026-12-21T20:23:08.6648202Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"INDEX_ANCHOR","sym":"SPY"}
+{"ts":"2026-12-21T20:23:08.6859601Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"INDEX_ANCHOR","sym":"QQQ"}
+{"ts":"2026-12-21T20:23:09.4237902Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"ASTS"}
+{"ts":"2026-12-21T20:23:09.4369630Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"COOLDOWN","sym":"GOOGL"}
+{"ts":"2026-12-21T20:23:09.7127100Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"ORCL"}
+{"ts":"2026-12-21T20:23:10.0094945Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_DATA","sym":"ANT"}
+{"ts":"2026-12-21T20:23:10.3008441Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"SNDK"}
+{"ts":"2026-12-21T20:23:10.9332777Z","skip_reason":"EXTENSION","heat_before":1386.05,"sym":"CSBR","rs":201.39,"conf":80,"dry_run":false,"pct_above_20d_high":107.98,"regime":"RANGING","setup":"BRKOUT","dd_pct":-7.542,"dd_tier":"NORMAL","extension_atr":49.2}
+{"ts":"2026-12-21T20:23:11.4835361Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"INTC"}
+{"ts":"2026-12-21T20:23:11.8094765Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"NVDA"}
+{"ts":"2026-12-21T20:23:12.4819984Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"AMD"}
+{"ts":"2026-12-21T20:23:12.4835965Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"HELD_OR_WORKING","sym":"PLTR"}
+{"ts":"2026-12-21T20:23:12.7804806Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"IREN"}
+{"ts":"2026-12-21T20:23:13.4054012Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"QCOM"}
+{"ts":"2026-12-21T20:23:14.0363798Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"NVDL"}
+{"ts":"2026-12-21T20:23:15.6742931Z","live_mid":253.92,"heat_before":1386.05,"sym":"CRWD","rs":6.42,"conf":80,"dry_run":false,"stale_reason":"live quote unusable: spread 3.09% (max 2%)","drift_pct":null,"regime":"RANGING","setup":"PULLBK","quote_spread_pct":3.09,"dd_pct":-7.542,"live_check":"STALE_SIGNAL","dd_tier":"NORMAL","quote_age_sec":7.4,"skip_reason":"STALE_SIGNAL"}
+{"ts":"2026-12-21T20:23:16.2473574Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"KLAC"}
+{"ts":"2026-12-21T20:23:16.8962032Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"LRCX"}
+{"ts":"2026-12-21T20:23:17.1892877Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"TGT"}
+{"ts":"2026-12-21T20:23:17.4846527Z","regime":"RANGING","heat_before":1386.05,"dry_run":false,"dd_tier":"NORMAL","dd_pct":-7.542,"skip_reason":"NO_SETUP","sym":"ARM"}
