@@ -3,7 +3,7 @@
   "wins": 0,
   "losses": 0,
   "pnl_today": 0.0,
-  "last_scan": "2026-12-18T13:06:18.1707323-08:00",
+  "last_scan": "2026-12-21T06:23:32.1938810-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-18",
   "active_watchlist": [
@@ -121,7 +121,7 @@
   ],
   "equity_at_open": 103684.32,
   "equity_at_open_date": "2026-12-18",
-  "last_review_week": "2026-W51",
+  "last_review_week": "2026-W52",
   "pyramided_syms": [],
   "aggr_halted": false,
   "aggr_day": "2026-12-18",

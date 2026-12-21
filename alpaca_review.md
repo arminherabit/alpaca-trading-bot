@@ -298,3 +298,21 @@ No closed trades this week.
 
 **By regime:** BEAR 3/3 $3099.21 | RANGING 0/1 $-386.9
 
+
+## Week ending 2026-12-20
+
+| Metric | Value |
+|---|---|
+| Trades | 1 (0W / 1L, 0%) |
+| Net P&L | $-256.52 |
+| Profit factor | 0 |
+| Expectancy / trade | $-256.52 |
+| Avg R | -0.62 |
+| Avg hold | 9 days |
+| Best | ABBV PULLBK $-256.52 (-0.62R) |
+| Worst | ABBV PULLBK $-256.52 (-0.62R) |
+
+**By strategy:** PULLBK 0/1 $-256.52
+
+**By regime:** RANGING 0/1 $-256.52
+
