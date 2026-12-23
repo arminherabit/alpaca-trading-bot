@@ -93,6 +93,20 @@
       "regime": "RANGING",
       "reason": "20d-high break (ext 0.21 ATR, volPace 2.8x, RS +24.0%)",
       "shadow_ranging_block": true
+    },
+    {
+      "opened_at": "2026-12-23T15:46:41.1214932Z",
+      "symbol": "MRNA",
+      "strategy": "PULLBK",
+      "side": "buy",
+      "entry": 242.03,
+      "stop": 217.91,
+      "qty": 17,
+      "risk_usd": 410.04,
+      "confidence": 83,
+      "regime": "RANGING",
+      "reason": "EMA20 pullback reclaim (trendQ 0.76 ATR, RS +4.9%)",
+      "shadow_ranging_block": true
     }
   ],
   "closed": [
