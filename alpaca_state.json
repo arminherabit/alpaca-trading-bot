@@ -3,7 +3,7 @@
   "wins": 0,
   "losses": 0,
   "pnl_today": 0.0,
-  "last_scan": "2026-12-23T07:53:47.5567702-08:00",
+  "last_scan": "2026-12-23T08:06:38.9761760-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-23",
   "active_watchlist": [
@@ -163,7 +163,8 @@
     "UNH",
     "BB",
     "PLTR",
-    "SPCX"
+    "SPCX",
+    "MRNA"
   ],
   "aggr_calls": [],
   "aggr_partial_failed": [],
