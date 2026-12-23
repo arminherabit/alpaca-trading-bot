@@ -79,6 +79,20 @@
       "regime": "RANGING",
       "reason": "20d-high break (ext 0.13 ATR, volPace 2.6x, RS +38.9%)",
       "shadow_ranging_block": true
+    },
+    {
+      "opened_at": "2026-12-23T15:02:42.0529561Z",
+      "symbol": "SPCX",
+      "strategy": "BRKOUT",
+      "side": "buy",
+      "entry": 158.2,
+      "stop": 144.4,
+      "qty": 50,
+      "risk_usd": 690.0,
+      "confidence": 100,
+      "regime": "RANGING",
+      "reason": "20d-high break (ext 0.21 ATR, volPace 2.8x, RS +24.0%)",
+      "shadow_ranging_block": true
     }
   ],
   "closed": [
