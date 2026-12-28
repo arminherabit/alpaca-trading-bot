@@ -316,3 +316,21 @@ No closed trades this week.
 
 **By regime:** RANGING 0/1 $-256.52
 
+
+## Week ending 2026-12-27
+
+| Metric | Value |
+|---|---|
+| Trades | 1 (0W / 1L, 0%) |
+| Net P&L | $-297.02 |
+| Profit factor | 0 |
+| Expectancy / trade | $-297.02 |
+| Avg R | -0.33 |
+| Avg hold | 25 days |
+| Best | GOOGL RALLYF $-297.02 (-0.33R) |
+| Worst | GOOGL RALLYF $-297.02 (-0.33R) |
+
+**By strategy:** RALLYF 0/1 $-297.02
+
+**By regime:** BEAR 0/1 $-297.02
+
