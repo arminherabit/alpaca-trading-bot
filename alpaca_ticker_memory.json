@@ -29,7 +29,7 @@
         "PULLBK": 2
       },
       "last_trade": "2026-06-23T06:40:36.8884942-07:00",
-      "added_count": 364
+      "added_count": 365
     },
     "QQQ": {
       "trades": 12,
@@ -54,7 +54,7 @@
         "PULLBK": 4
       },
       "last_trade": "2026-07-08T08:31:08.1753324-07:00",
-      "added_count": 364
+      "added_count": 365
     },
     "NVDA": {
       "trades": 3,
@@ -245,7 +245,7 @@
         "AGSW": 1
       },
       "last_trade": "2026-10-30T10:50:20.2186689-07:00",
-      "added_count": 33
+      "added_count": 34
     },
     "PANW": {
       "trades": 1,
@@ -306,7 +306,7 @@
         "EMA": 1
       },
       "last_trade": "2026-06-09T21:20:31.6524644-07:00",
-      "added_count": 12
+      "added_count": 13
     },
     "INTC": {
       "trades": 1,
@@ -540,7 +540,7 @@
         "BRKOUT": 1
       },
       "last_trade": "2026-07-06T11:01:01.721105-07:00",
-      "added_count": 16
+      "added_count": 17
     },
     "MPC": {
       "trades": 2,
@@ -679,7 +679,7 @@
         "PULLBK": 1
       },
       "last_trade": "2026-10-13T07:00:22.5944623-07:00",
-      "added_count": 3
+      "added_count": 4
     },
     "XOM": {
       "trades": 2,
@@ -995,7 +995,7 @@
         "AGSW": 1
       },
       "last_trade": "2026-11-30T07:28:49.1573531-08:00",
-      "added_count": 3
+      "added_count": 4
     },
     "IBIT": {
       "trades": 1,
@@ -1055,8 +1055,8 @@
       "added_count": 1
     }
   },
-  "last_updated": "2026-12-29T07:07:37.6349552-08:00",
-  "last_screened": "2026-12-29T07:07:37.6272840-08:00",
+  "last_updated": "2026-12-30T07:12:51.5508559-08:00",
+  "last_screened": "2026-12-30T07:12:51.5410857-08:00",
   "total_trades": 98,
   "strategy_stats": {
     "EMA": {

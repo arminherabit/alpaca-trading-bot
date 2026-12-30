@@ -107,6 +107,19 @@
       "regime": "RANGING",
       "reason": "EMA20 pullback reclaim (trendQ 0.76 ATR, RS +4.9%)",
       "shadow_ranging_block": true
+    },
+    {
+      "opened_at": "2026-12-30T15:13:14.3167512Z",
+      "symbol": "ZS",
+      "strategy": "BRKOUT",
+      "side": "buy",
+      "entry": 309.76,
+      "stop": 284.08,
+      "qty": 23,
+      "risk_usd": 590.64,
+      "confidence": 95,
+      "regime": "NEUTRAL",
+      "reason": "20d-high break (ext 0.03 ATR, volPace 1.3x, RS +20.6%)"
     }
   ],
   "closed": [
