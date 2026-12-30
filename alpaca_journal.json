@@ -120,6 +120,19 @@
       "confidence": 95,
       "regime": "NEUTRAL",
       "reason": "20d-high break (ext 0.03 ATR, volPace 1.3x, RS +20.6%)"
+    },
+    {
+      "opened_at": "2026-12-30T15:20:28.9845648Z",
+      "symbol": "CRWD",
+      "strategy": "BRKOUT",
+      "side": "buy",
+      "entry": 278.32,
+      "stop": 253.82,
+      "qty": 24,
+      "risk_usd": 588.0,
+      "confidence": 100,
+      "regime": "NEUTRAL",
+      "reason": "20d-high break (ext 0.01 ATR, volPace 2.3x, RS +19.9%)"
     }
   ],
   "closed": [

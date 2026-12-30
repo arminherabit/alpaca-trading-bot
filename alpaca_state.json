@@ -3,7 +3,7 @@
   "wins": 0,
   "losses": 0,
   "pnl_today": 0.0,
-  "last_scan": "2026-12-30T07:13:18.4759388-08:00",
+  "last_scan": "2026-12-30T07:20:34.0474433-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-30",
   "active_watchlist": [
@@ -126,7 +126,7 @@
   "pyramided_syms": [],
   "aggr_halted": false,
   "aggr_day": "2026-12-30",
-  "aggr_trades_today": 1,
+  "aggr_trades_today": 2,
   "aggr_dry_entered": [],
   "aggr_watchlist": [
     "SPY",
@@ -164,7 +164,8 @@
     "BB",
     "PLTR",
     "SPCX",
-    "MRNA"
+    "MRNA",
+    "ZS"
   ],
   "aggr_calls": [],
   "aggr_partial_failed": [],
