@@ -110,6 +110,7 @@ Describe 'Invoke-AggrEntries with the filter (dry run, no orders)' {
             return $null
         }
         $script:C = $Cfg | ConvertTo-Json -Depth 6 | ConvertFrom-Json; $script:C.aggr.dry_run = $true; $script:C.adaptive_sizing = $false
+        $script:C.aggr.short_entry_mode = 'live'   # VIX filter under test; shipped default is shadow
     }
     It 'ACTIVE (prior 35.89): short blocked + logged, BEAR long enters at 0.20x => 0.35% risk' {
         Mock Get-VIXPriorClose { [pscustomobject]@{ Close = 35.89; Date = '2026-11-20' } }

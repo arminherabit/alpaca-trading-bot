@@ -367,7 +367,8 @@ function Initialize-AggrState($state) {
         aggr_watchlist = @(); aggr_migrate_logged = @(); aggr_partial_done = @(); aggr_migrated = @(); aggr_calls = @()
         aggr_partial_failed = @(); aggr_protect_restore = @()
         aggr_shadow_open = @(); aggr_shadow_closed = @(); aggr_shadow_realized = 0.0
-        aggr_last_regime = $null; aggr_flip_be = $null
+        aggr_short_shadow_open = @(); aggr_short_shadow_closed = @()
+        aggr_last_regime = $null; aggr_flip_be = $null; aggr_leveraged_shadow_day = ""
     }
     foreach ($k in $defaults.Keys) {
         if (-not (Get-Member -InputObject $state -Name $k -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
@@ -380,10 +381,16 @@ function Initialize-AggrState($state) {
 # best screener candidates up to aggr.max_watchlist. Legacy scanning is untouched.
 function Get-AggrWatchlist($legacyList, $candidates, $a) {
     $out = [System.Collections.Generic.List[string]]::new()
-    foreach ($s in @($legacyList)) { if ($s -and -not $out.Contains($s)) { $out.Add($s) } }
+    $dropExtra = ((Get-AggrLeveragedExtraMode $a) -eq "live")
+    foreach ($s in @($legacyList)) {
+        if (-not $s -or $out.Contains($s)) { continue }
+        if ($dropExtra -and $LEVERAGED_BLOCKLIST_EXTRA -contains $s) { continue }
+        $out.Add($s)
+    }
     $ranked = @($candidates) | Where-Object { $_ } | Sort-Object @{Expression="Tier";Ascending=$true}, @{Expression="Score";Descending=$true}
     foreach ($c in $ranked) {
         if ($out.Count -ge [int]$a.max_watchlist) { break }
+        if ($dropExtra -and $LEVERAGED_BLOCKLIST_EXTRA -contains $c.Symbol) { continue }
         if (-not $out.Contains($c.Symbol)) { $out.Add($c.Symbol) }
     }
     return $out.ToArray()
@@ -1094,6 +1101,7 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
         if ($dd.Halted)                                  { $skip = "HALT" }
         elseif ($INDEX_ANCHORS -contains $sym)           { $skip = "INDEX_ANCHOR" }
         elseif ($LEVERAGED_BLOCKLIST -contains $sym)     { $skip = "LEVERAGED" }
+        elseif ((Get-AggrLeveragedExtraMode $a) -eq "live" -and $LEVERAGED_BLOCKLIST_EXTRA -contains $sym) { $skip = "LEVERAGED" }
         elseif ($opusSyms.ContainsKey($sym))             { $skip = "OPUS_CONFLICT" }
         elseif ($allSyms.ContainsKey($sym) -or $workingOrderSyms.ContainsKey($sym) -or $dryEnteredSyms -contains $sym) { $skip = "HELD_OR_WORKING" }
         elseif ($entered)                                { $skip = "ONE_PER_SCAN" }
@@ -1215,6 +1223,24 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             Write-Host ("  [AGGR][RANGING-LONG][SHADOW] would block {0} {1} (conf {2}) -- shadow only, entering as normal" -f $sym, $sig.Strategy, $sig.Confidence) -ForegroundColor Yellow
             Write-AggrSkip @{ sym = $sym; event = "RANGING_LONG_SHADOW"; skip_reason = "SHADOW_RANGING_LONG_BLOCK"; regime = $regime.Regime; setup = $sig.Strategy; conf = $sig.Confidence; instrument = $instrument; dry_run = $dry }
         }
+        if ($sig.Side -eq "sell" -and (Get-AggrShortEntryMode $a) -eq "shadow") {
+            # After every other gate (same place as S086). Log the short that would have
+            # been placed, track it separately, and do not consume slots/heat/daily limit.
+            $tpSh = if ($payload.take_profit) { [double]$payload.take_profit.limit_price } else { $null }
+            $qtySh = if ($instrument -eq "call") { 0 } else { [int]$payload.qty }
+            $openedAt = (Get-Date).ToUniversalTime().ToString("o")
+            $rec.skip_reason = "SHADOW_SHORT_ENTRY"
+            $rec.entry = [double]$sig.Entry; $rec.stop = [double]$sig.Stop; $rec.target = $tpSh
+            $rec.qty = $qtySh; $rec.size = $qtySh; $rec.risk_usd = $risk; $rec.payload = $payload
+            $rec.time = $openedAt; $rec.setup = $sig.Strategy
+            Write-Host ("  [AGGR][SHORT-ENTRY][SHADOW] would place {0} {1} entry {2} stop {3} target {4} size {5} regime {6} -- no order" -f $sym, $sig.Strategy, $sig.Entry, $sig.Stop, $tpSh, $qtySh, $regime.Regime) -ForegroundColor Yellow
+            Write-AggrSkip $rec
+            $already = @(@($state.aggr_short_shadow_open) | Where-Object { $_ -and $_.sym -eq $sym }).Count -gt 0
+            if (-not $already) {
+                $state.aggr_short_shadow_open = @($state.aggr_short_shadow_open) + (New-AggrShadow $sym "stock" "sell" ([double]$sig.Entry) ([double]$sig.Stop) $tpSh $qtySh $risk $openedAt)
+            }
+            continue
+        }
         $rec.risk_usd = $risk; $rec.heat_after = [Math]::Round($heat + $risk, 2); $rec.payload = $payload
         if ($dry) {
             $rec.skip_reason = "DRYRUN_ENTERED"
@@ -1269,6 +1295,59 @@ function Get-AggrFlipBeMode($a) {
     $m = if ($null -ne $a -and $null -ne $a.flip_be_mode) { ([string]$a.flip_be_mode).Trim().ToLower() } else { "off" }
     if (@("off", "shadow", "live") -contains $m) { return $m }
     return "off"
+}
+
+# New short entries: live | shadow. Absent/unknown => "shadow" (approved default).
+#   shadow: after every other gate, log the would-be short and track it; no order;
+#           no slots, heat, daily entry limit, daily loss, cooldown or ticker memory.
+#   live:   place the short exactly as before this switch existed.
+function Get-AggrShortEntryMode($a) {
+    $m = if ($null -ne $a -and $null -ne $a.short_entry_mode) { ([string]$a.short_entry_mode).Trim().ToLower() } else { "shadow" }
+    if ($m -eq "live") { return "live" }
+    return "shadow"
+}
+
+# Extra S010 names NVDL/TSLL/MUU: live | shadow. Absent/unknown => "shadow".
+#   shadow: keep them on the list; log would_block_leveraged + replacement names.
+#   live:   drop them from the lists and skip entries, same as $LEVERAGED_BLOCKLIST.
+function Get-AggrLeveragedExtraMode($a) {
+    $m = if ($null -ne $a -and $null -ne $a.leveraged_block_extra_mode) { ([string]$a.leveraged_block_extra_mode).Trim().ToLower() } else { "shadow" }
+    if ($m -eq "live") { return "live" }
+    return "shadow"
+}
+
+# Hypothetical aggr watchlist with the extra S010 names removed. Used only to
+# name the replacements in shadow logs; never written back to state in shadow.
+function Get-AggrWatchlistWithoutLeveragedExtra($legacyList, $candidates, $a) {
+    $legacy2 = @($legacyList | Where-Object { $_ -and $LEVERAGED_BLOCKLIST_EXTRA -notcontains $_ })
+    $cands2 = @($candidates | Where-Object { $_ -and $LEVERAGED_BLOCKLIST_EXTRA -notcontains $_.Symbol })
+    $a2 = $a | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+    $a2 | Add-Member -NotePropertyName leveraged_block_extra_mode -NotePropertyValue "shadow" -Force
+    return Get-AggrWatchlist $legacy2 $cands2 $a2
+}
+
+function Write-AggrLeveragedExtraShadow($cfg, $state) {
+    $a = Get-AggrCfg $cfg
+    if ((Get-AggrLeveragedExtraMode $a) -ne "shadow") { return }
+    $etToday = (Get-EasternTime).ToString("yyyy-MM-dd")
+    if ([string]$state.aggr_leveraged_shadow_day -eq $etToday) { return }
+    $watch = if (@($state.aggr_watchlist).Count -gt 0) { @($state.aggr_watchlist) } else { @($state.active_watchlist) }
+    $blocked = @($watch | Where-Object { $LEVERAGED_BLOCKLIST_EXTRA -contains $_ })
+    if ($blocked.Count -eq 0) { $state.aggr_leveraged_shadow_day = $etToday; return }
+    $cands = @()
+    if (Get-Command Get-LastScreenerCandidates -ErrorAction SilentlyContinue) { $cands = @(Get-LastScreenerCandidates) }
+    $legacy = @($state.active_watchlist)
+    $hyp = @(Get-AggrWatchlistWithoutLeveragedExtra $legacy $cands $a)
+    $replacements = @($hyp | Where-Object { $watch -notcontains $_ })
+    foreach ($sym in $blocked) {
+        Write-Host ("  [AGGR][S010][SHADOW] would_block_leveraged {0} -- replacements: {1}" -f $sym, $(if ($replacements.Count) { $replacements -join "," } else { "(none)" })) -ForegroundColor Yellow
+        Write-AggrSkip @{
+            sym = $sym; event = "LEVERAGED_EXTRA_SHADOW"; skip_reason = "would_block_leveraged"
+            replacements = $replacements; watchlist = $watch; watchlist_if_blocked = $hyp
+            mode = "shadow"; dry_run = (Test-AggrDryRun $cfg)
+        }
+    }
+    $state.aggr_leveraged_shadow_day = $etToday
 }
 
 # RANGING-long block modes: off | shadow | live. Absent/unknown => "off".
@@ -1632,6 +1711,59 @@ function Update-AggrShadowBook($cfg, $state, $allPositions) {
     $state.aggr_shadow_open = @($still)
 }
 
+# Isolated short-shadow book: bar fill + stop/target/time only. Never reads live
+# fills (no order was sent), never touches aggr_shadow_*, journal, ticker memory,
+# daily loss, slots or heat.
+function Update-AggrShortShadowBook($cfg, $state) {
+    $a = Get-AggrCfg $cfg
+    Initialize-AggrState $state
+    $still = @()
+    foreach ($sh in @($state.aggr_short_shadow_open)) {
+        if ($null -eq $sh) { continue }
+        $bars = @(Get-Bars $cfg $sh.sym "5Min" 1000)
+        if (-not (Test-AggrShadowFilled $sh)) {
+            if ($null -eq $sh.PSObject.Properties['limit'] -or $null -eq $sh.limit) { $sh | Add-Member -NotePropertyName limit -NotePropertyValue ([double]$sh.entry) -Force }
+            $f = Get-AggrShadowFill $sh $bars
+            if ($null -eq $f) {
+                $openedEt = [System.TimeZoneInfo]::ConvertTimeFromUtc((ConvertTo-UtcTime $sh.opened_at), (Get-AggrEtZone)).ToString("yyyy-MM-dd")
+                if ($openedEt -lt (Get-EasternTime).ToString("yyyy-MM-dd")) {
+                    Write-AggrSkip @{ sym = $sh.sym; event = "SHADOW_SHORT_EXIT"; skip_reason = "SHADOW_SHORT_EXIT"; exit_reason = "UNFILLED"
+                                      limit = $sh.limit; qty = $sh.qty; pnl = 0.0; opened_at = $sh.opened_at; setup_shadow = $true }
+                    $closed = $sh | Select-Object *; $closed | Add-Member -NotePropertyName exit_reason -NotePropertyValue "UNFILLED" -Force
+                    $closed | Add-Member -NotePropertyName pnl -NotePropertyValue 0.0 -Force
+                    $state.aggr_short_shadow_closed = @(@($state.aggr_short_shadow_closed) + $closed | Select-Object -Last 100)
+                    continue
+                }
+                $still += $sh; continue
+            }
+            $sh | Add-Member -NotePropertyName entry -NotePropertyValue ([double]$f.Price) -Force
+            $sh | Add-Member -NotePropertyName filled -NotePropertyValue $true -Force
+            $sh | Add-Member -NotePropertyName filled_at -NotePropertyValue ((ConvertTo-UtcTime $f.Time).ToString("o")) -Force
+            $sh | Add-Member -NotePropertyName fill_source -NotePropertyValue "BARS" -Force
+        }
+        $held = 0
+        if (Get-Command Get-WeekdayCount -ErrorAction SilentlyContinue) {
+            $held = Get-WeekdayCount ((ConvertTo-UtcTime $sh.opened_at)) ([datetime]::UtcNow)
+        }
+        $shx = $sh | Select-Object *
+        if ($sh.filled_at) { $shx.opened_at = (ConvertTo-UtcTime $sh.filled_at).AddSeconds(-1).ToString("o") }
+        $x = Resolve-AggrShadowExit $shx $bars @() $held $a
+        if ($null -eq $x) { $still += $sh; continue }
+        $pp = Get-AggrShadowPnl $sh ([double]$x.Price)
+        Write-AggrSkip @{ sym = $sh.sym; event = "SHADOW_SHORT_EXIT"; skip_reason = "SHADOW_SHORT_EXIT"; exit_reason = $x.Reason
+                          source = $x.Source; limit = $sh.limit; entry = $sh.entry; filled_at = $sh.filled_at; fill_source = $sh.fill_source
+                          stop = $sh.stop; tp = $sh.tp; qty = $sh.qty; exit_price = $x.Price
+                          bar_model_price = $x.BarPrice; exit_time = [string]$x.Time; pnl = $pp.Pnl; r_multiple = $pp.R
+                          opened_at = $sh.opened_at; setup_shadow = $true }
+        $closed = $sh | Select-Object *; $closed | Add-Member -NotePropertyName exit -NotePropertyValue ([double]$x.Price) -Force
+        $closed | Add-Member -NotePropertyName exit_reason -NotePropertyValue $x.Reason -Force
+        $closed | Add-Member -NotePropertyName pnl -NotePropertyValue $pp.Pnl -Force
+        $closed | Add-Member -NotePropertyName r_multiple -NotePropertyValue $pp.R -Force
+        $state.aggr_short_shadow_closed = @(@($state.aggr_short_shadow_closed) + $closed | Select-Object -Last 100)
+    }
+    $state.aggr_short_shadow_open = @($still)
+}
+
 # Single entry point called from Run-Scan.
 function Invoke-AggrCycle($cfg, $state, $regime, $spyDaily, [double]$equity, [double]$bp, $myPositions, $allPositions, $workingOrderSyms, [bool]$inEntryWindow) {
     if (-not (Test-AggrEnabled $cfg)) { return }
@@ -1639,6 +1771,10 @@ function Invoke-AggrCycle($cfg, $state, $regime, $spyDaily, [double]$equity, [do
     $mode = if (Test-AggrDryRun $cfg) { "DRY-RUN (read-only)" } else { "LIVE (paper)" }
     Write-Host ("  [AGGR] Swing aggressive v1.1 -- {0}" -f $mode) -ForegroundColor Magenta
     if (Test-AggrDryRun $cfg) { Update-AggrShadowBook $cfg $state $allPositions }
+    try { Update-AggrShortShadowBook $cfg $state }
+    catch { Write-Host ("  [AGGR][SHORT-ENTRY][SHADOW] track error: {0}" -f $_.Exception.Message) -ForegroundColor Red }
+    try { Write-AggrLeveragedExtraShadow $cfg $state }
+    catch { Write-Host ("  [AGGR][S010][SHADOW] log error: {0}" -f $_.Exception.Message) -ForegroundColor Red }
     Invoke-AggrManage $cfg $state $myPositions $allPositions
     try { $null = Invoke-AggrFlipBe $cfg $state $spyDaily $myPositions }
     catch { Write-Host ("  [AGGR][FLIP_BE] error: {0} -- no action" -f $_.Exception.Message) -ForegroundColor Red }

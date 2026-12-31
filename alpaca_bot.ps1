@@ -1104,6 +1104,15 @@ function Run-Scan($cfg, $state) {
         $state.watchlist_date   = $etToday
         Write-ScreenerReport (Get-LastScreenerCandidates) $dynamicList
         Save-State $state
+        try {
+            $aggrList = @()
+            if (Get-Member -InputObject $state -Name "aggr_watchlist" -MemberType NoteProperty -ErrorAction SilentlyContinue) {
+                $aggrList = @($state.aggr_watchlist)
+            }
+            Write-ScreenerScoreLog $regime $state.active_watchlist $aggrList
+        } catch {
+            Write-Host ("  [SCREENER-LOG] write failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
     } elseif ($needScreen -and -not $screenerReady) {
         Write-Host ("  [SCREENER] Waiting until 10:00 AM ET for richer data (now {0} ET)" -f `
             $etNow.ToString("HH:mm")) -ForegroundColor DarkGray
@@ -1377,7 +1386,7 @@ function Run-Scan($cfg, $state) {
         }
 
         # ── Leveraged ETF block (belt-and-suspenders with screener) ───────
-        if ($LEVERAGED_BLOCKLIST -contains $symbol) {
+        if ($LEVERAGED_BLOCKLIST -contains $symbol -or (Test-ScreenerLeveragedExtraLive $cfg $symbol)) {
             Write-Host ("  {0,-6} SKIP  (leveraged ETF blocked)" -f $symbol) -ForegroundColor Yellow
             continue
         }
