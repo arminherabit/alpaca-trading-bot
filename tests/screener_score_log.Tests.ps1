@@ -344,17 +344,25 @@ Describe 'Get-DynamicWatchlist score log' {
             (Join-Path $script:Root 'alpaca_state.json'),
             (Join-Path $script:Root 'alpaca_journal.json'),
             (Join-Path $script:Root 'data/journal_swing_skips.jsonl'),
-            (Join-Path $script:Root 'alpaca_ticker_memory.json')
+            (Join-Path $script:Root 'alpaca_ticker_memory.json'),
+            (Join-Path $script:Root 'data/screener_scores.jsonl')
         )
         $realBefore = @{}
-        foreach ($f in $real) { $realBefore[$f] = (Get-FileHash $f -Algorithm SHA256).Hash }
+        foreach ($f in $real) {
+            if (Test-Path $f) { $realBefore[$f] = (Get-FileHash $f -Algorithm SHA256).Hash }
+        }
 
         $null = Invoke-FixtureScreen
         Write-ScreenerScoreLog ([pscustomobject]@{ Regime = 'BEAR' }) @('SPY') @('SPY')
 
         foreach ($f in $files) { (Get-FileHash $f -Algorithm SHA256).Hash | Should -Be $before[$f] }
-        foreach ($f in $real) { (Get-FileHash $f -Algorithm SHA256).Hash | Should -Be $realBefore[$f] }
-        Test-Path (Join-Path $script:Root 'data/screener_scores.jsonl') | Should -BeFalse
+        foreach ($f in $real) {
+            if ($realBefore.ContainsKey($f)) {
+                (Get-FileHash $f -Algorithm SHA256).Hash | Should -Be $realBefore[$f]
+            } else {
+                Test-Path $f | Should -BeFalse
+            }
+        }
     }
 
     It 'makes no extra API calls with logging on versus off' {
