@@ -117,6 +117,8 @@
     "flip_be_mode": "shadow",
     "//ranging_long_block": "RANGING-long block (shadow only, 2026-12-08): a long entry about to be placed in a RANGING regime logs [AGGR][RANGING-LONG][SHADOW] + skip journal and is tagged shadow_ranging_block=true in the journal, then enters exactly as before. Modes: off | shadow | live. 'live' (opt-in, NOT shipped) skips a long stock/call entry placed in a RANGING regime: skip_reason RANGING_LONG_BLOCK, logs [AGGR][RANGING-LONG] blocked SYM SETUP, writes a skip-journal record, places no order; shorts and BULL/NEUTRAL/BEAR (incl. VIX-panic BEAR longs) are never affected. Rollback: set back to 'shadow' or 'off'.",
     "ranging_long_block_mode": "shadow",
+    "//movers_mode": "Top-movers feed repair (2026-12-31, starts SHADOW). The request no longer sends the rejected market_type query parameter, and every screener run logs status=ok|empty|failed plus movers_count. Modes: off | shadow | live. shadow (shipped default) fetches and logs which symbols movers WOULD have added, and does NOT change the live candidate pool. live feeds those symbols into the pool. off skips the fetch. Rollback: movers_mode=shadow or off.",
+    "movers_mode": "shadow",
     "call_enabled": true,
     "call_min_conf": 90,
     "call_min_rs": 3.0,

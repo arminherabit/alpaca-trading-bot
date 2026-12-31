@@ -1105,7 +1105,9 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
             $mem = Get-TickerMemoryInfo $sym
             if ($mem -and [int]$mem.trades -ge 5 -and [double]$mem.score -le 0.3) { $skip = "MEMORY" }
             elseif ($mem -and [int]$mem.consecutive_losses -ge 1 -and $mem.last_trade -and (Get-WeekdayCount ([datetime]::Parse($mem.last_trade).ToUniversalTime()) ([datetime]::UtcNow)) -lt 5) { $skip = "COOLDOWN" }
-            elseif ($cfg.earnings_enabled -and (Test-EarningsBlackout $sym ([int]$cfg.earnings_blackout_days))) { $skip = "EARNINGS" }
+            elseif ($cfg.earnings_enabled -and (Test-EarningsBlackout $sym ([int]$cfg.earnings_blackout_days))) {
+                $skip = if (-not (Test-EarningsCalendarHealthy ([int]$cfg.earnings_blackout_days))) { "EARNINGS_DATA_STALE" } else { "EARNINGS" }
+            }
         }
         $sig = $null; $bars = $null; $rs = $null
         if ($null -eq $skip) {
