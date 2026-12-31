@@ -926,6 +926,15 @@ function Run-Scan($cfg, $state) {
     Write-Host ("  Mode: {0}  |  Interval: {1}s" -f $modeStr, $cfg.scan_interval_sec)
     Write-Host ("=" * 70)
 
+    # Earnings freshness is independent of the daily screener. Print every cycle
+    # so a stale calendar cannot hide between 10:00 ET refreshes.
+    if ($cfg.earnings_enabled) {
+        $bo = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
+        try { Write-EarningsFreshnessAlert -blackoutDays $bo } catch {
+            Write-Host ("  [EARNINGS][STALE] freshness check failed: {0}" -f $_.Exception.Message) -ForegroundColor Red
+        }
+    }
+
     # ── Daily counter reset ────────────────────────────────────────────────────
     # Compare last-scan date (ET) to today; wipe P&L/trade counters each morning.
     $etNow   = Get-EasternTime
@@ -954,6 +963,11 @@ function Run-Scan($cfg, $state) {
     # next session. The 7-day lookback in Sync-ClosedTrades is safe to call
     # repeatedly thanks to the recorded_exits dedup set.
     $state = Sync-ClosedTrades $cfg $state
+    # Journal is the source of truth for closed trades. Reconcile memory after
+    # the order-based sync so a hand-booked exit cannot leave memory behind.
+    try { Sync-TickerMemoryFromJournal | Out-Null } catch {
+        Write-Host ("  [MEMORY][WARN] journal reconcile failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    }
 
     # ── Weekly self-review ────────────────────────────────────────────────
     # First scan of each new ISO week: aggregate last week's closed journal
@@ -1203,6 +1217,7 @@ function Run-Scan($cfg, $state) {
             } catch { $bToday = $false }
             $bTag = if ($bk.Fill.EntryTag) { $bk.Fill.EntryTag } else { [string]$bk.Row.strategy }
             try { Update-TickerMemory -symbol $bk.Row.symbol -won $bWon -pnl $bk.Pnl -strategy $bTag -hourET $bHour -regime ([string]$bk.Row.regime) } catch {}
+            try { Register-JournalMemoryKey $bk.Row } catch {}
             $state.recorded_exits = @($state.recorded_exits) + @($bk.Fill.OrderIds)
             if ($bToday) {
                 if ($bWon) { $state.wins++ } else { $state.losses++ }
@@ -1210,6 +1225,9 @@ function Run-Scan($cfg, $state) {
             }
         }
         Save-State $state
+    }
+    try { Sync-TickerMemoryFromJournal | Out-Null } catch {
+        Write-Host ("  [MEMORY][WARN] journal reconcile after bookings failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
     }
 
     # Show + manage LEGACY-owned open stocks only

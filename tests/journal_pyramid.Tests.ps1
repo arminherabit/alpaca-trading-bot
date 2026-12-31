@@ -7,6 +7,7 @@ BeforeAll {
     # must be redirected here (a $script: copy set later is shadowed by this one
     # and the tests would write the real alpaca_journal.json).
     $JournalPath = Join-Path $TestDrive 'journal.json'
+    $MemoryPath = Join-Path $TestDrive 'memory.json'
     $script:Cfg = [pscustomobject]@{}
 
     # Alpaca order shapes as returned by /v2/orders?status=closed&nested=true.
@@ -51,8 +52,10 @@ Describe 'Sync-ClosedTrades pass 2 with base + PYRA closed by one sell' {
     BeforeEach {
         # Hard guard: never touch the real journal.
         $JournalPath | Should -BeLike "$TestDrive*"
+        $MemoryPath | Should -BeLike "$TestDrive*"
         $script:JournalPath = $JournalPath
         Mock Update-TickerMemory {}
+        Mock Register-JournalMemoryKey {}
         Mock Write-Host {}
     }
     It 'SNOW (14 + 7): base and PYRA each closed with their own P&L and R; nothing left open' {

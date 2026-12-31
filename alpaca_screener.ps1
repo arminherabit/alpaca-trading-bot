@@ -217,6 +217,12 @@ function Load-TickerMemory {
             $mem | Add-Member -NotePropertyName $prop -NotePropertyValue ([pscustomobject]@{}) -Force
         }
     }
+    if (-not (Get-Member -InputObject $mem -Name "journal_sync_keys" -MemberType NoteProperty -ErrorAction SilentlyContinue) -or $null -eq $mem.journal_sync_keys) {
+        $mem | Add-Member -NotePropertyName "journal_sync_keys" -NotePropertyValue @() -Force
+    }
+    if (-not (Get-Member -InputObject $mem -Name "journal_sync_ready" -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
+        $mem | Add-Member -NotePropertyName "journal_sync_ready" -NotePropertyValue $false -Force
+    }
     return $mem
 }
 
@@ -360,7 +366,9 @@ function Update-TickerMemory {
         [double]$pnl,
         [string]$strategy = "UNKNOWN",
         [int]$hourET      = -1,        # ET hour the trade closed; -1 = skip hour rollup
-        [string]$regime   = ""          # market regime at entry; "" = skip regime rollup
+        [string]$regime   = "",         # market regime at entry; "" = skip regime rollup
+        $closedAt         = $null,      # optional historical close time (journal reconcile)
+        [switch]$Quiet
     )
     $mem = Load-TickerMemory
 
@@ -403,7 +411,12 @@ function Update-TickerMemory {
     $mem.total_trades++
     $t.total_pnl  = [Math]::Round($t.total_pnl + $pnl, 2)
     $t.avg_pnl    = [Math]::Round($t.total_pnl / $t.trades, 2)
-    $t.last_trade = (Get-Date).ToString("o")
+    if ($null -ne $closedAt -and "$closedAt" -ne "") {
+        try { $t.last_trade = ([datetime]::Parse([string]$closedAt)).ToString("o") }
+        catch { $t.last_trade = [string]$closedAt }
+    } else {
+        $t.last_trade = (Get-Date).ToString("o")
+    }
 
     if ($won) {
         $t.wins++
@@ -463,8 +476,150 @@ function Update-TickerMemory {
     $t.score = [Math]::Round([Math]::Max(0.1, [Math]::Min(3.0, $score)), 3)
 
     Save-TickerMemory $mem
-    Write-Host ("  [MEMORY] {0,-6}  W:{1} L:{2}  WR:{3:P0}  AvgPnL:`${4}  Score:{5}" -f `
-        $symbol, $t.wins, $t.losses, $t.win_rate, $t.avg_pnl, $t.score)
+    if (-not $Quiet) {
+        Write-Host ("  [MEMORY] {0,-6}  W:{1} L:{2}  WR:{3:P0}  AvgPnL:`${4}  Score:{5}" -f `
+            $symbol, $t.wins, $t.losses, $t.win_rate, $t.avg_pnl, $t.score)
+    }
+}
+
+# ── Journal -> memory reconcile ───────────────────────────────────────────────
+# Memory used to update only on the bot's own exit paths. A hand-booked journal
+# close never called Update-TickerMemory, so the two files drifted. The journal
+# is the source of truth for closed trades: every cycle applies any closed row
+# whose key is not yet in journal_sync_keys. Pre-journal day-trade history stays.
+
+$script:AgswMemoryGoLive = "2026-10-27"
+
+function ConvertTo-JournalStamp($value) {
+    if ($null -eq $value -or "$value" -eq "") { return "" }
+    try {
+        if (Get-Command _Journal-AsUtc -ErrorAction SilentlyContinue) {
+            return (_Journal-AsUtc $value).ToString("yyyy-MM-ddTHH:mm:ssZ")
+        }
+        return ([datetime]::Parse([string]$value).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))
+    } catch {
+        return [string]$value
+    }
+}
+
+function Get-JournalMemoryKey($row) {
+    $pnl = 0.0
+    try { $pnl = [Math]::Round([double]$row.pnl, 2) } catch {}
+    return ("{0}|{1}|{2}|{3}" -f [string]$row.symbol, (ConvertTo-JournalStamp $row.opened_at), (ConvertTo-JournalStamp $row.closed_at), $pnl)
+}
+
+function Get-MemoryStrategyForJournalRow($row) {
+    $setup = if ($row.strategy) { [string]$row.strategy } else { "UNKNOWN" }
+    if ($setup -eq "SWCALL") { return "SWCALL" }
+    $opened = ConvertTo-JournalStamp $row.opened_at
+    if ($opened -ge $script:AgswMemoryGoLive) { return "AGSW" }
+    return $setup
+}
+
+function Get-JournalCloseHourET($row) {
+    if (-not $row.closed_at) { return -1 }
+    try {
+        $utc = if (Get-Command _Journal-AsUtc -ErrorAction SilentlyContinue) { _Journal-AsUtc $row.closed_at } else { ([datetime]::Parse([string]$row.closed_at)).ToUniversalTime() }
+        try { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time") }
+        catch { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("America/New_York") }
+        return [System.TimeZoneInfo]::ConvertTimeFromUtc($utc, $tz).Hour
+    } catch { return -1 }
+}
+
+function Register-JournalMemoryKey($row) {
+    if ($null -eq $row) { return }
+    $key = Get-JournalMemoryKey $row
+    if ([string]::IsNullOrWhiteSpace($key)) { return }
+    $mem = Load-TickerMemory
+    $keys = @($mem.journal_sync_keys)
+    if ($keys -contains $key) { return }
+    $mem.journal_sync_keys = @($keys + $key)
+    Save-TickerMemory $mem
+}
+
+function Sync-TickerMemoryFromJournal {
+    param([switch]$DryRun)
+
+    $j = Load-Journal
+    $closed = @($j.closed | Where-Object { $_ -and $_.symbol -and $_.closed_at } | Sort-Object { ConvertTo-JournalStamp $_.closed_at })
+    $mem = Load-TickerMemory
+    $keys = @($mem.journal_sync_keys | Where-Object { $_ })
+    $appliedNow = @()
+    $marked = @()
+
+    # First run on a pre-existing memory file: infer which journal rows are
+    # already counted. Do not key off journal_sync_keys.Count -- an exit in
+    # this same cycle may already have registered one key.
+    $bootstrap = (-not [bool]$mem.journal_sync_ready -and [int]$mem.total_trades -gt 0)
+    $matched = @{}
+
+    foreach ($row in $closed) {
+        $key = Get-JournalMemoryKey $row
+        if ($keys -contains $key) { continue }
+
+        $tag = Get-MemoryStrategyForJournalRow $row
+        $sym = [string]$row.symbol
+        $already = $false
+        if ($bootstrap) {
+            $memCount = 0
+            if ($mem.tickers -and (Get-Member -InputObject $mem.tickers -Name $sym -ErrorAction SilentlyContinue)) {
+                $st = $mem.tickers.$sym.strategy_trades
+                if ($st -and (Get-Member -InputObject $st -Name $tag -ErrorAction SilentlyContinue)) {
+                    $memCount = [int]$st.$tag
+                }
+            }
+            $mk = "{0}|{1}" -f $sym, $tag
+            if (-not $matched.ContainsKey($mk)) { $matched[$mk] = 0 }
+            if ($matched[$mk] -lt $memCount) {
+                $matched[$mk]++
+                $already = $true
+            }
+        }
+
+        if ($already) {
+            $marked += $key
+            $keys += $key
+            continue
+        }
+
+        $pnl = [double]$row.pnl
+        $won = ($pnl -gt 0)
+        $hour = Get-JournalCloseHourET $row
+        $regime = if ($row.regime) { [string]$row.regime } else { "" }
+        $appliedNow += [pscustomobject]@{
+            Key = $key; Symbol = $sym; Strategy = $tag; Setup = [string]$row.strategy
+            Pnl = $pnl; ClosedAt = [string]$row.closed_at
+        }
+        if (-not $DryRun) {
+            Update-TickerMemory -symbol $sym -won $won -pnl $pnl -strategy $tag -hourET $hour -regime $regime -closedAt $row.closed_at -Quiet
+            $mem = Load-TickerMemory
+        }
+        $keys += $key
+    }
+
+    if (-not $DryRun -and ($marked.Count -gt 0 -or $appliedNow.Count -gt 0 -or $bootstrap)) {
+        $mem = Load-TickerMemory
+        $mem.journal_sync_keys = @($keys | Select-Object -Unique)
+        $mem.journal_sync_ready = $true
+        Save-TickerMemory $mem
+    }
+
+    if ($appliedNow.Count -gt 0) {
+        $label = if ($DryRun) { "DRY-RUN would apply" } else { "applied" }
+        Write-Host ("  [MEMORY] journal reconcile {0} {1} closed trade(s): {2}" -f `
+            $label, $appliedNow.Count, (($appliedNow | ForEach-Object { "{0}/{1}" -f $_.Symbol, $_.Strategy }) -join ", ")) -ForegroundColor Cyan
+    } elseif ($bootstrap -and -not $DryRun) {
+        Write-Host ("  [MEMORY] journal reconcile bootstrapped {0} already-recorded trade(s)" -f $marked.Count) -ForegroundColor DarkGray
+    }
+
+    return [pscustomobject]@{
+        DryRun     = [bool]$DryRun
+        Bootstrap  = $bootstrap
+        Marked     = $marked.Count
+        Applied    = $appliedNow
+        AppliedN   = $appliedNow.Count
+        ClosedN    = $closed.Count
+    }
 }
 
 # ── Alpaca Screener API (v1beta1) ─────────────────────────────────────────────
@@ -481,30 +636,94 @@ function Get-MostActives($cfg, [int]$top = 25) {
     } catch { return $null }
 }
 
+function Get-TopMoversUri([int]$top = 20) {
+    # market_type is a PATH segment on the current Alpaca screener API.
+    # Sending it as a query parameter is rejected with HTTP 400
+    # "unexpected query parameter(s): market_type".
+    return "https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=$top"
+}
+
+function Get-MoversMode($cfg) {
+    $raw = $null
+    if ($null -ne $cfg -and $null -ne $cfg.aggr -and $null -ne $cfg.aggr.movers_mode) {
+        $raw = [string]$cfg.aggr.movers_mode
+    } elseif ($null -ne $cfg -and $null -ne $cfg.movers_mode) {
+        $raw = [string]$cfg.movers_mode
+    }
+    $m = if ($raw) { $raw.Trim().ToLower() } else { "shadow" }
+    if ($m -in @("off", "shadow", "live")) { return $m }
+    return "shadow"
+}
+
 function Get-TopMovers($cfg, [int]$top = 20) {
-    $uri = "https://data.alpaca.markets/v1beta1/screener/stocks/movers?market_type=stocks&top=$top"
+    $uri = Get-TopMoversUri $top
     $headers = @{
         "APCA-API-KEY-ID"     = $cfg.api_key
         "APCA-API-SECRET-KEY" = $cfg.api_secret
     }
     try {
         $r = Invoke-RestMethod -Uri $uri -Method GET -Headers $headers -UseBasicParsing
-        # Status is for the score log only. Return value is unchanged.
+        $gainers = @(); $losers = @()
+        if ($null -ne $r -and $r.gainers) { $gainers = @($r.gainers) }
+        if ($null -ne $r -and $r.losers)  { $losers  = @($r.losers) }
+        $count = $gainers.Count + $losers.Count
+        $status = if ($count -gt 0) { "ok" } else { "empty" }
         try {
-            $n = 0
-            if ($null -ne $r) {
-                if ($r.gainers) { $n += @($r.gainers).Count }
-                if ($r.losers)  { $n += @($r.losers).Count }
-            }
-            $script:ScreenerMoversCount = $n
-            if ($null -eq $r -or $n -eq 0) { $script:ScreenerMoversStatus = "empty" }
-            else { $script:ScreenerMoversStatus = "ok" }
+            $script:ScreenerMoversCount = $count
+            $script:ScreenerMoversStatus = $status
         } catch {}
-        return $r
+        return [pscustomobject]@{
+            Status  = $status
+            Count   = $count
+            Gainers = $gainers
+            Losers  = $losers
+            Error   = $null
+            Raw     = $r
+        }
     } catch {
+        $msg = $_.Exception.Message
+        Write-Host ("  [SCREENER][MOVERS] status=failed movers_count=0 error={0}" -f $msg) -ForegroundColor Yellow
         try { $script:ScreenerMoversStatus = "failed"; $script:ScreenerMoversCount = 0 } catch {}
-        return $null
+        return [pscustomobject]@{
+            Status  = "failed"
+            Count   = 0
+            Gainers = @()
+            Losers  = @()
+            Error   = $msg
+            Raw     = $null
+        }
     }
+}
+
+function ConvertTo-MoversResult($movers) {
+    # Accept the structured result and the older raw gainers/losers shape
+    # (score-log tests mock the raw shape).
+    if ($null -eq $movers) {
+        return [pscustomobject]@{ Status = "failed"; Count = 0; Gainers = @(); Losers = @(); Error = "null"; Raw = $null }
+    }
+    if ($null -ne $movers.Status) { return $movers }
+    $gainers = @(); $losers = @()
+    if ($movers.gainers) { $gainers = @($movers.gainers) }
+    if ($movers.losers)  { $losers  = @($movers.losers) }
+    $count = $gainers.Count + $losers.Count
+    $status = if ($count -gt 0) { "ok" } else { "empty" }
+    return [pscustomobject]@{
+        Status = $status; Count = $count; Gainers = $gainers; Losers = $losers; Error = $null; Raw = $movers
+    }
+}
+
+function Get-MoverSymbols($moversResult) {
+    $out = @()
+    if ($null -eq $moversResult) { return $out }
+    $moversResult = ConvertTo-MoversResult $moversResult
+    foreach ($m in @($moversResult.Gainers) + @($moversResult.Losers)) {
+        if ($null -eq $m -or -not $m.symbol) { continue }
+        $sym = [string]$m.symbol
+        if ($sym -match "[^A-Z]") { continue }
+        if ($sym.Length -gt 5)    { continue }
+        $out += $sym
+    }
+    return $out
 }
 
 # ── Snapshot batch fetch ───────────────────────────────────────────────────────
@@ -869,17 +1088,34 @@ function Get-DynamicWatchlist {
         }
     }
 
-    # ── Step 2: Try top movers (gainers + losers) ───────────────────────────
-    $movers = Get-TopMovers $cfg 20
-    if ($null -ne $movers) {
-        $allMovers = @()
-        if ($movers.gainers) { $allMovers += $movers.gainers }
-        if ($movers.losers)  { $allMovers += $movers.losers  }
-        Write-Host ("  [SCREENER] Top movers: {0} symbols" -f $allMovers.Count)
-        foreach ($m in $allMovers) {
-            if ($m.symbol -match "[^A-Z]") { continue }
-            if ($m.symbol.Length -gt 5)    { continue }
-            if (-not $pool.Contains($m.symbol)) { $pool.Add($m.symbol) }
+    # ── Step 2: Top movers (gainers + losers) ───────────────────────────────
+    # Request is repaired, but aggr.movers_mode defaults to shadow: log what
+    # movers WOULD have added and leave the live candidate pool unchanged.
+    # live = feed the pool as the original (broken) path intended.
+    $moversMode = Get-MoversMode $cfg
+    if ($moversMode -eq "off") {
+        Write-Host "  [SCREENER][MOVERS] status=off movers_count=0 mode=off" -ForegroundColor DarkGray
+    } else {
+        $movers = ConvertTo-MoversResult (Get-TopMovers $cfg 20)
+        try {
+            $script:ScreenerMoversStatus = [string]$movers.Status
+            $script:ScreenerMoversCount = [int]$movers.Count
+        } catch {}
+        Write-Host ("  [SCREENER][MOVERS] status={0} movers_count={1} mode={2}" -f `
+            $movers.Status, $movers.Count, $moversMode) -ForegroundColor $(if ($movers.Status -eq "failed") { "Yellow" } else { "DarkGray" })
+        $moverSyms = @(Get-MoverSymbols $movers)
+        $wouldAdd = @($moverSyms | Where-Object { -not $pool.Contains($_) } | Select-Object -Unique)
+        if ($moversMode -eq "shadow") {
+            if ($wouldAdd.Count -gt 0) {
+                Write-Host ("  [SCREENER][MOVERS][SHADOW] would add {0}: {1}" -f $wouldAdd.Count, ($wouldAdd -join ",")) -ForegroundColor DarkCyan
+            } else {
+                Write-Host "  [SCREENER][MOVERS][SHADOW] would add 0 symbols" -ForegroundColor DarkGray
+            }
+        } elseif ($moversMode -eq "live") {
+            Write-Host ("  [SCREENER] Top movers: {0} symbols" -f $moverSyms.Count)
+            foreach ($sym in $moverSyms) {
+                if (-not $pool.Contains($sym)) { $pool.Add($sym) }
+            }
         }
     }
 
@@ -971,6 +1207,30 @@ function Get-DynamicWatchlist {
 
             # Look up news + earnings context for this symbol
             $newsInfo = if ($newsCatalysts.ContainsKey($sym)) { $newsCatalysts[$sym] } else { $null }
+            if ($cfg.earnings_enabled) {
+                $earnReason = $null
+                if (-not (Test-EarningsCalendarHealthy $blackoutDays)) { $earnReason = "earnings_data_stale" }
+                elseif (Test-EarningsBlackout $sym $blackoutDays) { $earnReason = "earnings_blackout" }
+                if ($null -ne $earnReason) {
+                    if (-not $rejectTally.ContainsKey($earnReason)) { $rejectTally[$earnReason] = 0 }
+                    $rejectTally[$earnReason]++
+                    if ($logEnabled) {
+                        try {
+                            Add-ScreenerScoreLogRow ([ordered]@{
+                                type = "reject"; run_id = $runId; sym = $sym; reason = $earnReason
+                                price = [Math]::Round($price, 2); gap_pct = [Math]::Round($gapPct, 2)
+                                change_pct = [Math]::Round($changePct, 2); rvol = [Math]::Round($rVol, 2)
+                                range_pct = [Math]::Round($dailyRangePct, 2)
+                                sector = $(if (Get-Command Get-TickerSector -ErrorAction SilentlyContinue) { Get-TickerSector $sym } else { $null })
+                                sector_heat = $null
+                            })
+                        } catch {
+                            Write-ScreenerLogWarning ("row collection failed: {0}" -f $_.Exception.Message)
+                        }
+                    }
+                    continue
+                }
+            }
             $daysToER = if ($cfg.earnings_enabled) {
                 $v = Get-DaysToEarnings $sym
                 if ($null -eq $v) { -1 } else { [int]$v }
@@ -1304,6 +1564,7 @@ function Sync-ClosedTrades {
             $jrec    = Complete-JournalEntry -symbol $sym -exitPrice $exitPrice -pnl $pnl -qty ([int]$qty)
             $jRegime = if ($null -ne $jrec -and $jrec.regime) { $jrec.regime } else { "" }
             Update-TickerMemory -symbol $sym -won $won -pnl $pnl -strategy $strategy -hourET $hourET -regime $jRegime
+            if ($null -ne $jrec) { Register-JournalMemoryKey $jrec }
 
             $state.recorded_exits += $exitId
             # Daily gate counters move only for exits that actually filled today
@@ -1399,6 +1660,7 @@ function Sync-ClosedTrades {
                 $jrec    = Complete-JournalEntry -symbol $sym -exitPrice $exitPrice -pnl $al.Pnl -openedAt $al.OpenedAt -closeQty $(if ($al.Partial) { $al.Qty } else { 0 })
                 $jRegime = if ($null -ne $jrec -and $jrec.regime) { $jrec.regime } else { "" }
                 Update-TickerMemory -symbol $sym -won ($al.Pnl -gt 0) -pnl $al.Pnl -strategy $al.Strategy -hourET $hourET -regime $jRegime
+                if ($null -ne $jrec) { Register-JournalMemoryKey $jrec }
                 Write-Host ("  [LEARN*]   split {0,-6} {1} x{2} @ `${3:F2} -> `${4:F2}" -f $al.Strategy, $sym, $al.Qty, $al.Entry, $al.Pnl) -ForegroundColor DarkCyan
                 $pnl += $al.Pnl
             }
@@ -1409,10 +1671,12 @@ function Sync-ClosedTrades {
             $jrec    = Complete-JournalEntry -symbol $sym -exitPrice $exitPrice -pnl $pnl -openedAt $alloc[0].OpenedAt -closeQty $(if ($alloc[0].Partial) { $alloc[0].Qty } else { 0 })
             $jRegime = if ($null -ne $jrec -and $jrec.regime) { $jrec.regime } else { "" }
             Update-TickerMemory -symbol $sym -won $won -pnl $pnl -strategy $strategy -hourET $hourET -regime $jRegime
+            if ($null -ne $jrec) { Register-JournalMemoryKey $jrec }
         } else {
             $jrec    = Complete-JournalEntry -symbol $sym -exitPrice $exitPrice -pnl $pnl -qty ([int]$qty)
             $jRegime = if ($null -ne $jrec -and $jrec.regime) { $jrec.regime } else { "" }
             Update-TickerMemory -symbol $sym -won $won -pnl $pnl -strategy $strategy -hourET $hourET -regime $jRegime
+            if ($null -ne $jrec) { Register-JournalMemoryKey $jrec }
         }
 
         $state.recorded_exits += $exitId

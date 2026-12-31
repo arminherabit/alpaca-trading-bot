@@ -19,6 +19,11 @@ on:
       - 'alpaca_swing_signals.ps1'
       - 'alpaca_client.ps1'
       - 'alpaca_regime.ps1'
+      - 'alpaca_earnings.ps1'
+      - 'alpaca_screener.ps1'
+      - 'alpaca_bot.ps1'
+      - 'alpaca_swing_aggr.ps1'
+      - 'alpaca_config.json'
       - '.github/workflows/opus_options_tests.yml'
   workflow_dispatch:
 

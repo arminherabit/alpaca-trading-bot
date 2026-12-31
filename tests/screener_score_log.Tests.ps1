@@ -91,6 +91,14 @@ BeforeAll {
             if ($symbol -eq 'NVDA') { return 5 }
             return $null
         }
+        # The live calendar is stale; these fixtures exercise scoring, not the fail-safe.
+        Mock Test-EarningsCalendarHealthy { $true }
+        Mock Test-EarningsBlackout {
+            param($symbol, $blackoutDays)
+            $d = Get-DaysToEarnings $symbol
+            if ($null -eq $d) { return $false }
+            return ([int]$d -le [int]$blackoutDays)
+        }
         Mock Get-Snapshots {
             param($cfg, $symbols)
             $o = [pscustomobject]@{}
