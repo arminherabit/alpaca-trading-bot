@@ -33,6 +33,13 @@
       {
         "symbol": "ANT",
         "quoteType": "EQUITY"
+      },
+      {
+        "symbol": "AMOD",
+        "quoteType": "EQUITY",
+        "earningsTimestamp": 1731940200,
+        "earningsTimestampStart": 1731940200,
+        "earningsTimestampEnd": 1731940200
       }
     ],
     "error": null

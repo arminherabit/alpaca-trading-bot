@@ -926,15 +926,6 @@ function Run-Scan($cfg, $state) {
     Write-Host ("  Mode: {0}  |  Interval: {1}s" -f $modeStr, $cfg.scan_interval_sec)
     Write-Host ("=" * 70)
 
-    # Earnings freshness is independent of the daily screener. Print every cycle
-    # so a stale calendar cannot hide between 10:00 ET refreshes.
-    if ($cfg.earnings_enabled) {
-        $bo = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
-        try { Write-EarningsFreshnessAlert -blackoutDays $bo } catch {
-            Write-Host ("  [EARNINGS][STALE] freshness check failed: {0}" -f $_.Exception.Message) -ForegroundColor Red
-        }
-    }
-
     # ── Daily counter reset ────────────────────────────────────────────────────
     # Compare last-scan date (ET) to today; wipe P&L/trade counters each morning.
     $etNow   = Get-EasternTime
@@ -995,6 +986,13 @@ function Run-Scan($cfg, $state) {
     # Market hours check
     if (-not (Test-MarketOpen $cfg)) {
         Write-Host "  Market closed -- waiting." -ForegroundColor DarkGray
+        # Overnight / closed: still print calendar health. No refresh here.
+        if ($cfg.earnings_enabled) {
+            $boClosed = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
+            try { Write-EarningsFreshnessAlert -blackoutDays $boClosed } catch {
+                Write-Host ("  [EARNINGS][STALE] freshness check failed: {0}" -f $_.Exception.Message) -ForegroundColor Red
+            }
+        }
         $state.last_scan = (Get-Date).ToString("o")
         Save-State $state
         return
@@ -1010,12 +1008,18 @@ function Run-Scan($cfg, $state) {
     }
 
     # First cycle after the open: refresh earnings if the cache is not fresh
-    # for today. The 10:00 ET screener still refreshes as before; this closes
-    # the ~30 min stale window after the open. Refresh-EarningsCalendar keeps
-    # the 24h / today-fresh skip and the same-day 4h failure backoff.
+    # for today. Refresh MUST run before the health check and before any
+    # entry gate, so a stale overnight cache cannot print [STALE] and then
+    # get repaired later in the same cycle. The 10:00 ET screener still
+    # refreshes as before. Refresh-EarningsCalendar keeps the 24h /
+    # today-fresh skip and the same-day 4h failure backoff.
     if ($cfg.earnings_enabled) {
         try { Refresh-EarningsCalendar $cfg | Out-Null } catch {
             Write-Host ("  [EARNINGS][WARN] open refresh failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+        $boOpen = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
+        try { Write-EarningsFreshnessAlert -blackoutDays $boOpen } catch {
+            Write-Host ("  [EARNINGS][STALE] freshness check failed: {0}" -f $_.Exception.Message) -ForegroundColor Red
         }
     }
 
@@ -1206,6 +1210,9 @@ function Run-Scan($cfg, $state) {
         }
         $alertSyms += @($heldForJournal)
         $alertSyms += @($cfg.watchlist)
+        # Cache-wide unknowns (past dates, unparsed small-caps) must stay
+        # visible even when the name is not on today's watchlist.
+        try { $alertSyms += @(Get-EarningsUnknownSymbols) } catch {}
         $boAlert = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
         try { Write-EarningsFreshnessAlert -blackoutDays $boAlert -Symbols $alertSyms } catch {
             Write-Host ("  [EARNINGS][STALE] alert write failed: {0}" -f $_.Exception.Message) -ForegroundColor Red
