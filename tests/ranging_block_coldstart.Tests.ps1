@@ -66,6 +66,7 @@ Describe 'RANGING-long block: live mode' {
         $script:C.aggr.dry_run = $false; $script:C.adaptive_sizing = $false
         $script:C.aggr.net_exposure_cap_enabled = $false; $script:C.aggr.call_enabled = $false
         $script:C.aggr.ranging_long_block_mode = 'live'
+        $script:C.aggr.short_entry_mode = 'live'   # RANGING tests still expect shorts to enter
         $script:Ranging = [pscustomobject]@{ Regime = 'RANGING'; SizeMult = 0.6; VixMult = 1.0; VIX = 20.0 }
         $script:Neutral = [pscustomobject]@{ Regime = 'NEUTRAL'; SizeMult = 0.5; VixMult = 1.0; VIX = 20.0 }
         $script:Bull = [pscustomobject]@{ Regime = 'BULL'; SizeMult = 1.0; VixMult = 1.0; VIX = 20.0 }
@@ -245,6 +246,7 @@ Describe 'avg_r_cold_start_mult: sizing path in Invoke-AggrEntries' {
         Mock Get-StrategyEdge { [pscustomobject]@{ Trades = 0; WinRate = 0.0; Mult = 0.75; Reason = 'cold-start' } }
         $script:C = $Cfg | ConvertTo-Json -Depth 6 | ConvertFrom-Json
         $script:C.aggr.dry_run = $true; $script:C.adaptive_sizing = $true; $script:C.aggr.net_exposure_cap_enabled = $false
+        $script:C.aggr.short_entry_mode = 'live'   # sizing path under test; shipped default is shadow
         [pscustomobject]@{ open = @(); closed = @() } | ConvertTo-Json -Depth 5 | Set-Content $JournalPath
     }
     It 'flag OFF as shipped (cold start 0.75 configured): legacy Get-StrategyEdge path, unchanged' {

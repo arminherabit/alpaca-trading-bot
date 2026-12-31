@@ -42,6 +42,21 @@ $LEVERAGED_BLOCKLIST = @(
     "JNUG","JDST"        # 2x / -2x Junior Gold Miners
 )
 
+# S010 extras (NVDL/TSLL/MUU): 2x single-stock funds. Live mode of
+# aggr.leveraged_block_extra_mode treats them like $LEVERAGED_BLOCKLIST.
+# Shadow (the shipped default) leaves scoring and lists unchanged.
+$LEVERAGED_BLOCKLIST_EXTRA = @("NVDL", "TSLL", "MUU")
+
+function Get-ScreenerLeveragedExtraMode($cfg) {
+    $a = if ($null -ne $cfg) { $cfg.aggr } else { $null }
+    $m = if ($null -ne $a -and $null -ne $a.leveraged_block_extra_mode) { ([string]$a.leveraged_block_extra_mode).Trim().ToLower() } else { "shadow" }
+    if ($m -eq "live") { return "live" }
+    return "shadow"
+}
+function Test-ScreenerLeveragedExtraLive($cfg, [string]$sym) {
+    return ((Get-ScreenerLeveragedExtraMode $cfg) -eq "live" -and $LEVERAGED_BLOCKLIST_EXTRA -contains $sym)
+}
+
 # ── Trade ownership (SHARED Alpaca account) ───────────────────────────────────
 # Another bot trades this same account. The ONLY durable marker of our own
 # trades is the strategy prefix we stamp into every entry's client_order_id.
@@ -862,6 +877,7 @@ function Get-DynamicWatchlist {
     $maxAdd = $maxTickers - $CORE_TICKERS.Count
     foreach ($c in $ranked) {
         if ($watchlist.Contains($c.Symbol)) { continue }
+        if (Test-ScreenerLeveragedExtraLive $cfg $c.Symbol) { continue }   # live S010 extras only; shadow keeps them
         if ($added -ge $maxAdd) { break }
         $watchlist.Add($c.Symbol)
         $added++
@@ -872,6 +888,7 @@ function Get-DynamicWatchlist {
     foreach ($sym in (($mem.tickers | Get-Member -MemberType NoteProperty).Name | Sort-Object { -($mem.tickers.$_.score) })) {
         if ($watchlist.Count -ge $maxTickers) { break }
         if ($watchlist.Contains($sym)) { continue }
+        if (Test-ScreenerLeveragedExtraLive $cfg $sym) { continue }
         $t = $mem.tickers.$sym
         if ($t.score -ge 1.3 -and $t.trades -ge 3) {
             $watchlist.Add($sym)
