@@ -631,6 +631,15 @@
       "source": "yahoo_v7",
       "reason": "earnings date 2025-05-14 is in the past and no next date is posted",
       "fetched_at": "2026-12-31T10:48:48.3075515-08:00"
+    },
+    "SPCX": {
+      "next_earnings_date": "2027-02-09",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "reason": null,
+      "time": "after_close",
+      "timing": "after_close",
+      "fetched_at": "2026-12-31T11:08:04.7213030-08:00"
     }
   },
   "nasdaq_down_et_date": "2026-12-31",

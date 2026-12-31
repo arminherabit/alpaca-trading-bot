@@ -3,7 +3,7 @@
   "wins": 0,
   "losses": 0,
   "pnl_today": 0.0,
-  "last_scan": "2026-12-31T10:52:28.5492478-08:00",
+  "last_scan": "2026-12-31T11:08:29.9236771-08:00",
   "session_start": "2026-05-13T21:50:22.4733863-07:00",
   "watchlist_date": "2026-12-31",
   "active_watchlist": [
@@ -378,5 +378,6 @@
   },
   "aggr_short_shadow_open": [],
   "aggr_short_shadow_closed": [],
-  "aggr_leveraged_shadow_day": "2026-12-31"
+  "aggr_leveraged_shadow_day": "2026-12-31",
+  "aggr_earn_exit_logged": []
 }
