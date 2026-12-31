@@ -326,6 +326,7 @@ Describe 'RANGING-long shadow block (entries proceed unchanged)' {
         }
         $script:C = $Cfg | ConvertTo-Json -Depth 8 | ConvertFrom-Json; $script:C.aggr.dry_run = $true; $script:C.adaptive_sizing = $false
         $script:C.aggr.net_exposure_cap_enabled = $false; $script:C.aggr.call_enabled = $false
+        $script:C.aggr.short_entry_mode = 'live'   # RANGING-long tests; shipped short default is shadow
         $script:Ranging = [pscustomobject]@{ Regime = 'RANGING'; SizeMult = 0.6; VixMult = 1.0; VIX = 20.0 }
         $script:Bull = [pscustomobject]@{ Regime = 'BULL'; SizeMult = 1.0; VixMult = 1.0; VIX = 20.0 }
     }

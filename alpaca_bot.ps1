@@ -1359,7 +1359,7 @@ function Run-Scan($cfg, $state) {
         }
 
         # ── Leveraged ETF block (belt-and-suspenders with screener) ───────
-        if ($LEVERAGED_BLOCKLIST -contains $symbol) {
+        if ($LEVERAGED_BLOCKLIST -contains $symbol -or (Test-ScreenerLeveragedExtraLive $cfg $symbol)) {
             Write-Host ("  {0,-6} SKIP  (leveraged ETF blocked)" -f $symbol) -ForegroundColor Yellow
             continue
         }

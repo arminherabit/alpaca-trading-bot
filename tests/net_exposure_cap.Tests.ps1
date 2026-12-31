@@ -141,6 +141,7 @@ Describe 'Invoke-AggrEntries with the cap (dry run: shadow book, no orders)' {
             return $null
         }
         $script:C = $Cfg | ConvertTo-Json -Depth 6 | ConvertFrom-Json; $script:C.aggr.dry_run = $true; $script:C.adaptive_sizing = $false
+        $script:C.aggr.short_entry_mode = 'live'   # cap path under test; shipped default is shadow
     }
     It 'net short over the cap: new short is blocked (NET_CAP) and logged, nothing sent' {
         $l = RunEntries $C $Bear @('SHT') @((Sh 'AAA' 'sell' 500 100), (Sh 'BBB' 'sell' 230 100))    # -73k = -73%
@@ -199,6 +200,7 @@ Describe 'Invoke-AggrEntries live path: positions + PENDING entry orders are cou
         Mock Update-SignalForLivePrice { param($cfg, $symbol, $dailyBars, $regimeName, $spyBars, $signal) [pscustomobject]@{ Action = 'OK'; Signal = $signal } }
         Mock Get-SwingBestSignal { [pscustomobject]@{ Strategy = 'BRKDN'; Side = 'sell'; Entry = 100; Stop = 104; Confidence = 90; Reason = 't' } }
         $script:C = $Cfg | ConvertTo-Json -Depth 6 | ConvertFrom-Json; $script:C.aggr.dry_run = $false; $script:C.adaptive_sizing = $false
+        $script:C.aggr.short_entry_mode = 'live'   # cap path under test; shipped default is shadow
         $script:Held = @((Pos 'AAA' 'short' 30000))
     }
     function script:RunLive($cfg, $watch) {
