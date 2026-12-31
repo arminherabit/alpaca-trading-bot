@@ -70,10 +70,15 @@ function Get-RecentNews {
     }
     try {
         $r = Invoke-RestMethod -Uri $uri -Method GET -Headers $headers -UseBasicParsing -TimeoutSec 10
-        if ($null -eq $r -or $null -eq $r.news) { return @() }
+        if ($null -eq $r -or $null -eq $r.news) {
+            try { $script:LastNewsHeadlineCount = 0 } catch {}
+            return @()
+        }
+        try { $script:LastNewsHeadlineCount = @($r.news).Count } catch {}
         return @($r.news)
     } catch {
         Write-Host ("  [NEWS] fetch failed: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
+        try { $script:LastNewsHeadlineCount = 0 } catch {}
         return @()
     }
 }

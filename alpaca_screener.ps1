@@ -489,8 +489,22 @@ function Get-TopMovers($cfg, [int]$top = 20) {
     }
     try {
         $r = Invoke-RestMethod -Uri $uri -Method GET -Headers $headers -UseBasicParsing
+        # Status is for the score log only. Return value is unchanged.
+        try {
+            $n = 0
+            if ($null -ne $r) {
+                if ($r.gainers) { $n += @($r.gainers).Count }
+                if ($r.losers)  { $n += @($r.losers).Count }
+            }
+            $script:ScreenerMoversCount = $n
+            if ($null -eq $r -or $n -eq 0) { $script:ScreenerMoversStatus = "empty" }
+            else { $script:ScreenerMoversStatus = "ok" }
+        } catch {}
         return $r
-    } catch { return $null }
+    } catch {
+        try { $script:ScreenerMoversStatus = "failed"; $script:ScreenerMoversCount = 0 } catch {}
+        return $null
+    }
 }
 
 # ── Snapshot batch fetch ───────────────────────────────────────────────────────
@@ -535,6 +549,13 @@ function Score-Candidate {
 
     $score  = 0.0
     $reasons = @()
+    # Per-rule points for the score log. Same amounts as $score; $score itself is unchanged.
+    $points = [ordered]@{
+        S020 = 0.0; S021 = 0.0; S022 = 0.0; S023 = 0.0; S024 = 0.0
+        S025_base = 0.0; S025_lean = 0.0; S026 = 0.0
+        S027_base = 0.0; S027_lean = 0.0
+        S028 = 0.0; S029 = 0.0; S030 = 0.0; S031 = 0.0; S032 = 0.0
+    }
 
     # ── 0. Leveraged ETF filter (hard reject) ─────────────────────────────
     if ($LEVERAGED_BLOCKLIST -contains $symbol) {
@@ -547,7 +568,7 @@ function Score-Candidate {
     }
 
     # Sweet-spot bonus
-    if ($price -ge 20 -and $price -le 300) { $score += 0.5; $reasons += "price sweet-spot" }
+    if ($price -ge 20 -and $price -le 300) { $score += 0.5; $reasons += "price sweet-spot"; $points.S020 = 0.5 }
 
     # ── 1b. Earnings blackout (hard reject in +/- blackout window) ──────────
     # Never hold through earnings -- the move is binary and unpredictable.
@@ -557,9 +578,9 @@ function Score-Candidate {
 
     # ── 2. Relative Volume -- #1 signal for day traders ──────────────────────
     $rVolStr = "{0:F2}" -f $rVol
-    if    ($rVol -ge 4.0) { $score += 3.0; $reasons += "RVOL ${rVolStr}x EXTREME" }
-    elseif($rVol -ge 2.5) { $score += 2.0; $reasons += "RVOL ${rVolStr}x HIGH" }
-    elseif($rVol -ge 1.5) { $score += 1.0; $reasons += "RVOL ${rVolStr}x elevated" }
+    if    ($rVol -ge 4.0) { $score += 3.0; $reasons += "RVOL ${rVolStr}x EXTREME"; $points.S021 = 3.0 }
+    elseif($rVol -ge 2.5) { $score += 2.0; $reasons += "RVOL ${rVolStr}x HIGH"; $points.S021 = 2.0 }
+    elseif($rVol -ge 1.5) { $score += 1.0; $reasons += "RVOL ${rVolStr}x elevated"; $points.S021 = 1.0 }
     elseif($rVol -lt 0.8) {
         return [pscustomobject]@{ Symbol = $symbol; Rejected = $true; Reason = "low_rvol_${rVolStr}" }
     }
@@ -567,42 +588,42 @@ function Score-Candidate {
     # ── 3. Gap -- catalyst/momentum signal ───────────────────────────────────
     $absGap    = [Math]::Abs($gapPct)
     $gapStr    = "{0:F1}" -f $gapPct
-    if    ($absGap -ge 5.0) { $score += 2.0; $reasons += "gap ${gapStr}% LARGE" }
-    elseif($absGap -ge 2.0) { $score += 1.2; $reasons += "gap ${gapStr}%" }
-    elseif($absGap -ge 0.8) { $score += 0.5; $reasons += "gap ${gapStr}% small" }
+    if    ($absGap -ge 5.0) { $score += 2.0; $reasons += "gap ${gapStr}% LARGE"; $points.S022 = 2.0 }
+    elseif($absGap -ge 2.0) { $score += 1.2; $reasons += "gap ${gapStr}%"; $points.S022 = 1.2 }
+    elseif($absGap -ge 0.8) { $score += 0.5; $reasons += "gap ${gapStr}% small"; $points.S022 = 0.5 }
 
     # ── 4. Intraday range -- need movement to profit ──────────────────────────
     # Hard-reject floor scales with session progress: at 10 AM only ~8% of the
     # day has elapsed, so demanding 0.5% range is unrealistic; demand ~0.15%.
     $rngFloor = [Math]::Max(0.10, 0.5 * $sessionFrac)
     $rngStr = "{0:F1}" -f $dailyRangePct
-    if    ($dailyRangePct -ge 3.0)        { $score += 1.5; $reasons += "range ${rngStr}% HIGH" }
-    elseif($dailyRangePct -ge 1.5)        { $score += 1.0; $reasons += "range ${rngStr}% good" }
-    elseif($dailyRangePct -ge 0.5)        { $score += 0.3; $reasons += "range ${rngStr}% ok" }
-    elseif($dailyRangePct -ge $rngFloor)  { $score += 0.1; $reasons += "range ${rngStr}% early" }
+    if    ($dailyRangePct -ge 3.0)        { $score += 1.5; $reasons += "range ${rngStr}% HIGH"; $points.S023 = 1.5 }
+    elseif($dailyRangePct -ge 1.5)        { $score += 1.0; $reasons += "range ${rngStr}% good"; $points.S023 = 1.0 }
+    elseif($dailyRangePct -ge 0.5)        { $score += 0.3; $reasons += "range ${rngStr}% ok"; $points.S023 = 0.3 }
+    elseif($dailyRangePct -ge $rngFloor)  { $score += 0.1; $reasons += "range ${rngStr}% early"; $points.S023 = 0.1 }
     else {
         return [pscustomobject]@{ Symbol = $symbol; Rejected = $true; Reason = "flat_range_${rngStr}" }
     }
 
     # ── 5. Directional momentum ─────────────────────────────────────────────
     $chgStr = "{0:F1}" -f $changeAbs
-    if ($changeAbs -ge 3.0) { $score += 0.8; $reasons += "moving ${chgStr}%" }
+    if ($changeAbs -ge 3.0) { $score += 0.8; $reasons += "moving ${chgStr}%"; $points.S024 = 0.8 }
 
     # ── 6. News catalyst ────────────────────────────────────────────────────
     # Active news cycle = institutional eyes are on this name today.
     if ($null -ne $newsInfo) {
-        $score += 1.5; $reasons += ("news cycle x{0}" -f $newsInfo.Mentions)
+        $score += 1.5; $reasons += ("news cycle x{0}" -f $newsInfo.Mentions); $points.S025_base = 1.5
         if ($newsInfo.Lean -eq "bull") {
-            $score += 0.5; $reasons += "headline lean BULL"
+            $score += 0.5; $reasons += "headline lean BULL"; $points.S025_lean = 0.5
         } elseif ($newsInfo.Lean -eq "bear") {
-            $score -= 0.5; $reasons += "headline lean BEAR"
+            $score -= 0.5; $reasons += "headline lean BEAR"; $points.S025_lean = -0.5
         }
     }
 
     # ── 7. Earnings run-up (3..runupDays before earnings) ──────────────────
     # Institutions often position ahead of earnings; volume + range expand.
     if ($daysToEarnings -gt $blackoutDays -and $daysToEarnings -le $runupDays) {
-        $score += 1.0; $reasons += ("earnings in ${daysToEarnings}d (run-up)")
+        $score += 1.0; $reasons += ("earnings in ${daysToEarnings}d (run-up)"); $points.S026 = 1.0
     }
 
     # ── Cycle Leader bonuses (cycle screener overlay) ──────────────────────
@@ -613,38 +634,44 @@ function Score-Candidate {
         if ($cycleCtx.Acceleration -and $cycleCtx.Acceleration.IsAccelerating) {
             $score += 2.5
             $reasons += ("news accel {0}->{1}" -f $cycleCtx.Acceleration.Mentions48h, $cycleCtx.Acceleration.Mentions24h)
-            if ($cycleCtx.Acceleration.Lean -eq "bull") { $score += 1.0; $reasons += "accel BULL lean" }
-            elseif ($cycleCtx.Acceleration.Lean -eq "bear") { $score -= 0.5 }
+            $points.S027_base = 2.5
+            if ($cycleCtx.Acceleration.Lean -eq "bull") { $score += 1.0; $reasons += "accel BULL lean"; $points.S027_lean = 1.0 }
+            elseif ($cycleCtx.Acceleration.Lean -eq "bear") { $score -= 0.5; $points.S027_lean = -0.5 }
         }
         if ($cycleCtx.Premarket -and $cycleCtx.Premarket.Strength -gt 0) {
             $pmStr = "{0:F1}" -f $cycleCtx.Premarket.GapPct
             $score += $cycleCtx.Premarket.Strength
             $reasons += ("premkt gap ${pmStr}% strength " + $cycleCtx.Premarket.Strength)
+            $points.S028 = [double]$cycleCtx.Premarket.Strength
         }
         if ($cycleCtx.SectorHeat -ge 1.0) {
             $shStr = "{0:F2}" -f $cycleCtx.SectorHeat
             $score += 2.0
             $reasons += ("sector " + $cycleCtx.Sector + " hot +${shStr}% vs SPY")
+            $points.S029 = 2.0
         } elseif ($cycleCtx.SectorHeat -le -1.0) {
             $score -= 1.0
             $reasons += ("sector " + $cycleCtx.Sector + " weak")
+            $points.S029 = -1.0
         }
         if ($cycleCtx.Theme -and $cycleCtx.Theme.Matches) {
             $score += 1.5
             $reasons += ("theme: " + (($cycleCtx.Theme.Themes | Select-Object -First 2) -join ","))
+            $points.S030 = 1.5
         }
         if ($cycleCtx.Technical -and $cycleCtx.Technical.NearAth -and $cycleCtx.Technical.VolumeDryUp) {
             $score += 2.2
             $reasons += "coiling near ATH"
+            $points.S031 = 2.2
         }
     }
 
     # ── 8. Historical performance memory ────────────────────────────────────
     $memScore = Get-TickerScore $symbol
     $memStr   = "{0:F2}" -f $memScore
-    if    ($memScore -ge 1.5) { $score += 1.0; $reasons += "memory ${memStr} proven" }
-    elseif($memScore -ge 1.0) { $score += 0.3 }
-    elseif($memScore -le 0.5) { $score -= 0.8; $reasons += "memory ${memStr} poor" }
+    if    ($memScore -ge 1.5) { $score += 1.0; $reasons += "memory ${memStr} proven"; $points.S032 = 1.0 }
+    elseif($memScore -ge 1.0) { $score += 0.3; $points.S032 = 0.3 }
+    elseif($memScore -le 0.5) { $score -= 0.8; $reasons += "memory ${memStr} poor"; $points.S032 = -0.8 }
 
     $candidate = [pscustomobject]@{
         Symbol         = $symbol
@@ -658,11 +685,132 @@ function Score-Candidate {
         MemScore       = $memScore
         Reasons        = $reasons
         Tier           = 3   # default; overwritten by tiering pass downstream
+        Points         = $points
     }
     if ($null -ne $cycleCtx) {
         $candidate.Tier = Get-WatchlistTier $candidate $cycleCtx
     }
     return $candidate
+}
+
+# ── Screener score log (observation only; never changes scores or lists) ─────
+# ATB_SCREENER_LOG=0 disables collection and writing. Errors warn once.
+
+$script:ScreenerScoreLogPath = Join-Path $PSScriptRoot "data/screener_scores.jsonl"
+$script:ScreenerLogRows      = [System.Collections.Generic.List[object]]::new()
+$script:ScreenerLogMeta      = $null
+$script:ScreenerLogWarned    = $false
+$script:ScreenerMoversStatus = "empty"
+$script:ScreenerMoversCount  = 0
+$script:LastNewsHeadlineCount = 0
+$script:LastPremarketStatus  = "none"
+
+function Test-ScreenerLogEnabled {
+    return ("$env:ATB_SCREENER_LOG" -ne "0")
+}
+
+function Write-ScreenerLogWarning([string]$msg) {
+    if ($script:ScreenerLogWarned) { return }
+    $script:ScreenerLogWarned = $true
+    Write-Host ("  [SCREENER-LOG] {0}" -f $msg) -ForegroundColor Yellow
+}
+
+function ConvertTo-ScreenerLogJson($obj) {
+    $prev = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+        return ($obj | ConvertTo-Json -Compress -Depth 8)
+    } finally {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $prev
+    }
+}
+
+function Get-ScreenerLogEarningsCoverage {
+    # Read the saved calendar only. Never trigger a refresh.
+    $last = ""
+    $covered = ""
+    try {
+        $cal = Load-EarningsCalendar
+        if ($cal -and $cal.last_refreshed) { $last = [string]$cal.last_refreshed }
+        if ($last -ne "") {
+            $d = [datetime]::Parse($last).Date
+            $covered = $d.AddDays(13).ToString("yyyy-MM-dd")
+        }
+    } catch {}
+    return [pscustomobject]@{ LastRefreshed = $last; CoveredThrough = $covered }
+}
+
+function Add-ScreenerScoreLogRow($row) {
+    if (-not (Test-ScreenerLogEnabled)) { return }
+    try {
+        if ($null -eq $script:ScreenerLogRows) {
+            $script:ScreenerLogRows = [System.Collections.Generic.List[object]]::new()
+        }
+        $script:ScreenerLogRows.Add($row)
+    } catch {
+        Write-ScreenerLogWarning ("row collection failed: {0}" -f $_.Exception.Message)
+    }
+}
+
+function Write-ScreenerScoreLog {
+    param($regime, $activeWatchlist, $aggrWatchlist)
+    if (-not (Test-ScreenerLogEnabled)) { return }
+    try {
+        $meta = $script:ScreenerLogMeta
+        if ($null -eq $meta) { return }
+        $runId = [string]$meta.RunId
+        $regimeName = ""
+        if ($null -ne $regime) {
+            if ($regime.Regime) { $regimeName = [string]$regime.Regime }
+            else { $regimeName = [string]$regime }
+        }
+        $active = @()
+        if ($null -ne $activeWatchlist) { $active = @($activeWatchlist) }
+        $aggr = @()
+        if ($null -ne $aggrWatchlist) { $aggr = @($aggrWatchlist) }
+
+        $earn = Get-ScreenerLogEarningsCoverage
+        $run = [ordered]@{
+            type                     = "run"
+            run_id                   = $runId
+            ts                       = [datetime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+            et_date                  = [string]$meta.EtDate
+            regime                   = $regimeName
+            session_frac             = [double]$meta.SessionFrac
+            sector_heat              = $meta.SectorHeat
+            pool_count               = [int]$meta.PoolCount
+            scored_count             = [int]$meta.ScoredCount
+            reject_tally             = $meta.RejectTally
+            active_watchlist         = $active
+            aggr_watchlist           = $aggr
+            news_headline_count      = [int]$meta.NewsHeadlineCount
+            movers_count             = [int]$meta.MoversCount
+            movers_status            = [string]$meta.MoversStatus
+            earnings_last_refreshed  = [string]$earn.LastRefreshed
+            earnings_covered_through = [string]$earn.CoveredThrough
+        }
+
+        $dir = Split-Path -Parent $script:ScreenerScoreLogPath
+        if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null }
+
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $lines.Add((ConvertTo-ScreenerLogJson $run))
+        foreach ($row in @($script:ScreenerLogRows)) {
+            if ($null -eq $row) { continue }
+            if ($row.type -eq "candidate") {
+                $pos = ""
+                $sym = [string]$row.sym
+                for ($i = 0; $i -lt $aggr.Count; $i++) {
+                    if ([string]$aggr[$i] -eq $sym) { $pos = $i + 1; break }
+                }
+                $row.aggr_position = $pos
+            }
+            $lines.Add((ConvertTo-ScreenerLogJson $row))
+        }
+        Add-Content -Path $script:ScreenerScoreLogPath -Value $lines -Encoding utf8 -ErrorAction Stop
+    } catch {
+        Write-ScreenerLogWarning ("write failed: {0}" -f $_.Exception.Message)
+    }
 }
 
 # ── Main screener ──────────────────────────────────────────────────────────────
@@ -674,6 +822,13 @@ function Get-DynamicWatchlist {
     Write-Host "  [SCREENER] Building dynamic watchlist..." -ForegroundColor Cyan
 
     $candidates = @()
+    $script:ScreenerLogRows   = [System.Collections.Generic.List[object]]::new()
+    $script:ScreenerLogMeta   = $null
+    $script:ScreenerLogWarned = $false
+    $script:ScreenerMoversStatus = "empty"
+    $script:ScreenerMoversCount  = 0
+    $logEnabled = Test-ScreenerLogEnabled
+    $runId = [guid]::NewGuid().ToString("N")
 
     # Build a local candidate pool (script-scope $UNIVERSE is immutable inside function)
     $pool = [System.Collections.Generic.List[string]]::new()
@@ -772,6 +927,18 @@ function Get-DynamicWatchlist {
             if ($null -eq $daily -or $null -eq $prev) {
                 if (-not $rejectTally.ContainsKey("missing_bars")) { $rejectTally["missing_bars"] = 0 }
                 $rejectTally["missing_bars"]++
+                if ($logEnabled) {
+                    try {
+                        Add-ScreenerScoreLogRow ([ordered]@{
+                            type = "reject"; run_id = $runId; sym = $sym; reason = "missing_bars"
+                            price = $null; gap_pct = $null; change_pct = $null; rvol = $null; range_pct = $null
+                            sector = $(if (Get-Command Get-TickerSector -ErrorAction SilentlyContinue) { Get-TickerSector $sym } else { $null })
+                            sector_heat = $null
+                        })
+                    } catch {
+                        Write-ScreenerLogWarning ("row collection failed: {0}" -f $_.Exception.Message)
+                    }
+                }
                 continue
             }
 
@@ -827,9 +994,69 @@ function Get-DynamicWatchlist {
                 $r = if ($c.Reason) { $c.Reason } else { "unknown" }
                 if (-not $rejectTally.ContainsKey($r)) { $rejectTally[$r] = 0 }
                 $rejectTally[$r]++
+                if ($logEnabled) {
+                    try {
+                        $sec = $null; $heat = $null
+                        if ($null -ne $cycleCtx) { $sec = $cycleCtx.Sector; $heat = $cycleCtx.SectorHeat }
+                        elseif (Get-Command Get-TickerSector -ErrorAction SilentlyContinue) { $sec = Get-TickerSector $sym }
+                        Add-ScreenerScoreLogRow ([ordered]@{
+                            type = "reject"; run_id = $runId; sym = $sym; reason = $r
+                            price = [Math]::Round($price, 2); gap_pct = [Math]::Round($gapPct, 2)
+                            change_pct = [Math]::Round($changePct, 2); rvol = [Math]::Round($rVol, 2)
+                            range_pct = [Math]::Round($dailyRangePct, 2)
+                            sector = $sec; sector_heat = $heat
+                        })
+                    } catch {
+                        Write-ScreenerLogWarning ("row collection failed: {0}" -f $_.Exception.Message)
+                    }
+                }
                 continue
             }
             $candidates += $c
+            if ($logEnabled) {
+                try {
+                    if ($script:ScreenerLogForceCollectError) { throw "forced collection error" }
+                    $sec = $null; $heat = $null; $accel = $false; $accelLean = ""
+                    $themes = @(); $pmStrn = $null; $pmGap = $null; $pmStatus = "none"
+                    if ($null -ne $cycleCtx) {
+                        $sec = $cycleCtx.Sector
+                        $heat = $cycleCtx.SectorHeat
+                        if ($cycleCtx.Acceleration) {
+                            $accel = [bool]$cycleCtx.Acceleration.IsAccelerating
+                            $accelLean = [string]$cycleCtx.Acceleration.Lean
+                        }
+                        if ($cycleCtx.Theme -and $cycleCtx.Theme.Themes) { $themes = @($cycleCtx.Theme.Themes) }
+                        if ($cycleCtx.Premarket) {
+                            $pmStrn = $cycleCtx.Premarket.Strength
+                            $pmGap = $cycleCtx.Premarket.GapPct
+                        }
+                        if ($cycleCtx.PremarketStatus) { $pmStatus = [string]$cycleCtx.PremarketStatus }
+                    }
+                    $newsMentions = 0; $newsLean = ""
+                    if ($null -ne $newsInfo) {
+                        $newsMentions = [int]$newsInfo.Mentions
+                        $newsLean = [string]$newsInfo.Lean
+                    }
+                    $pts = [ordered]@{}
+                    if ($c.Points) { foreach ($k in @($c.Points.Keys)) { $pts[$k] = [double]$c.Points[$k] } }
+                    Add-ScreenerScoreLogRow ([ordered]@{
+                        type = "candidate"; run_id = $runId; sym = $c.Symbol; tier = [int]$c.Tier
+                        score = [double]$c.Score; points = $pts
+                        price = [double]$c.Price; gap_pct = [double]$c.GapPct
+                        change_pct = [Math]::Round($changePct, 2)
+                        rvol = [double]$c.RVol; range_pct = [double]$c.RangePct
+                        sector = $sec; sector_heat = $heat
+                        news_mentions = $newsMentions; news_lean = $newsLean
+                        accelerating = $accel; accel_lean = $accelLean; themes = $themes
+                        premkt_strength = $pmStrn; premkt_gap_pct = $pmGap
+                        mem_score = [double]$c.MemScore; days_to_earnings = [int]$daysToER
+                        aggr_position = ""
+                        premkt_status = $pmStatus
+                    })
+                } catch {
+                    Write-ScreenerLogWarning ("row collection failed: {0}" -f $_.Exception.Message)
+                }
+            }
         } catch {
             # Surface the exception message in the first occurrence so we don't
             # silently swallow future bugs the way the inner-function one was.
@@ -908,6 +1135,38 @@ function Get-DynamicWatchlist {
 
     # Stash for Write-ScreenerReport so it can display real candidates
     $script:LastScreenerCandidates = @($candidates)
+
+    if ($logEnabled) {
+        try {
+            $heatObj = [ordered]@{}
+            if ($null -ne $sectorMomentum) {
+                foreach ($etf in @($CYCLE_SECTOR_ETFS)) {
+                    if ($sectorMomentum.ContainsKey($etf)) { $heatObj[$etf] = [double]$sectorMomentum[$etf] }
+                }
+            }
+            $tallyObj = [ordered]@{}
+            foreach ($k in @($rejectTally.Keys | Sort-Object)) { $tallyObj[$k] = [int]$rejectTally[$k] }
+            $newsCount = 0
+            if ($null -ne $news48h) { $newsCount = @($news48h).Count }
+            elseif ($null -ne $script:LastNewsHeadlineCount) { $newsCount = [int]$script:LastNewsHeadlineCount }
+            $etDate = ""
+            try { $etDate = (Get-EasternTime).ToString("yyyy-MM-dd") } catch { $etDate = (Get-Date).ToString("yyyy-MM-dd") }
+            $script:ScreenerLogMeta = [pscustomobject]@{
+                RunId              = $runId
+                EtDate             = $etDate
+                SessionFrac        = [double]$sessionFrac
+                SectorHeat         = $heatObj
+                PoolCount          = [int]$allSymbols.Count
+                ScoredCount        = [int]$candidates.Count
+                RejectTally        = $tallyObj
+                NewsHeadlineCount  = [int]$newsCount
+                MoversCount        = [int]$script:ScreenerMoversCount
+                MoversStatus       = [string]$script:ScreenerMoversStatus
+            }
+        } catch {
+            Write-ScreenerLogWarning ("run metadata collection failed: {0}" -f $_.Exception.Message)
+        }
+    }
 
     return $watchlist.ToArray()
 }

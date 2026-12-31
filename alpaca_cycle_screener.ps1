@@ -207,13 +207,26 @@ function Get-PremarketStrength {
               -f $symbol, $start, $end
 
     $r = $null
-    try { $r = Invoke-AlpacaData $cfg $path } catch {}
-    if ($null -eq $r -or $null -eq $r.bars -or @($r.bars).Count -lt 2) { return $null }
+    try { $r = Invoke-AlpacaData $cfg $path } catch {
+        try { $script:LastPremarketStatus = "failed" } catch {}
+    }
+    # Invoke-AlpacaData swallows HTTP errors and returns $null. Status is log-only.
+    if ($null -eq $r) {
+        try { if ($script:LastPremarketStatus -ne "failed") { $script:LastPremarketStatus = "failed" } } catch {}
+        return $null
+    }
+    if ($null -eq $r.bars -or @($r.bars).Count -lt 2) {
+        try { $script:LastPremarketStatus = "none" } catch {}
+        return $null
+    }
 
     $bars = @($r.bars)
     $totalVol = 0; $lastClose = 0
     foreach ($b in $bars) { $totalVol += [double]$b.v; $lastClose = [double]$b.c }
-    if ($lastClose -le 0) { return $null }
+    if ($lastClose -le 0) {
+        try { $script:LastPremarketStatus = "none" } catch {}
+        return $null
+    }
 
     $gapPct  = (($lastClose - $prevClose) / $prevClose) * 100
     $strength = 0.0
@@ -222,6 +235,7 @@ function Get-PremarketStrength {
     elseif ([Math]::Abs($gapPct) -ge 3.0 -and $totalVol -ge 50000)  { $strength = 2.0 }
     elseif ([Math]::Abs($gapPct) -ge 1.5)                            { $strength = 1.0 }
 
+    try { $script:LastPremarketStatus = "ok" } catch {}
     return [pscustomobject]@{
         GapPct  = [Math]::Round($gapPct, 2)
         Volume  = $totalVol
@@ -255,7 +269,10 @@ function Get-CycleContext {
     $theme  = Get-ThemeMatch       $symbol $news48h
     $sector = Get-TickerSector     $symbol
     $sectorHeat = if ($sector -and $sectorMomentum.ContainsKey($sector)) { $sectorMomentum[$sector] } else { 0.0 }
+    try { $script:LastPremarketStatus = "none" } catch {}
     $premkt = Get-PremarketStrength $cfg $symbol $prevClose
+    $premktStatus = "none"
+    try { if ($script:LastPremarketStatus) { $premktStatus = [string]$script:LastPremarketStatus } } catch {}
     $tech   = Get-TechnicalSetup    $cfg $symbol
 
     return [pscustomobject]@{
@@ -265,6 +282,7 @@ function Get-CycleContext {
         Sector         = $sector
         SectorHeat     = $sectorHeat
         Premarket      = $premkt
+        PremarketStatus= $premktStatus
         Technical      = $tech
         MemoryScore    = $memoryScore
     }
