@@ -760,10 +760,11 @@ function Score-Candidate {
         [double]$changeAbs,     # abs % change on day
         [double]$sessionFrac  = 1.0,  # 0.0 at open, 1.0 at close
         $newsInfo             = $null, # { Mentions, Sentiment, Lean, Headlines }
-        [int]$daysToEarnings  = -1,    # -1 = no upcoming earnings; >=0 days
+        [int]$daysToEarnings  = -1,    # -1 = no upcoming earnings; >=0 sessions (or calendar days if session blackout is off)
         [int]$blackoutDays    = 2,
         [int]$runupDays       = 10,
-        $cycleCtx             = $null  # Get-CycleContext output -- adds cycle bonuses
+        $cycleCtx             = $null, # Get-CycleContext output -- adds cycle bonuses
+        [double]$runupBonus   = 0.0    # S026; live default 0. Pass 1.0 only to replay the old bonus.
     )
 
     $score  = 0.0
@@ -840,9 +841,10 @@ function Score-Candidate {
     }
 
     # ── 7. Earnings run-up (3..runupDays before earnings) ──────────────────
-    # Institutions often position ahead of earnings; volume + range expand.
-    if ($daysToEarnings -gt $blackoutDays -and $daysToEarnings -le $runupDays) {
-        $score += 1.0; $reasons += ("earnings in ${daysToEarnings}d (run-up)"); $points.S026 = 1.0
+    # Default bonus is 0 (earnings_runup_bonus). The old +1.0 favoured names
+    # that would still be open when the report landed.
+    if ($runupBonus -ne 0.0 -and $daysToEarnings -gt $blackoutDays -and $daysToEarnings -le $runupDays) {
+        $score += $runupBonus; $reasons += ("earnings in ${daysToEarnings}d (run-up)"); $points.S026 = $runupBonus
     }
 
     # ── Cycle Leader bonuses (cycle screener overlay) ──────────────────────
@@ -1075,7 +1077,16 @@ function Get-DynamicWatchlist {
 
     # ── Earnings calendar pre-load ──────────────────────────────────────────
     $blackoutDays = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
+    if ((Get-Command Test-EarningsSessionBlackoutOn -ErrorAction SilentlyContinue) -and (Test-EarningsSessionBlackoutOn)) {
+        $blackoutDays = Get-EarningsBlackoutLimit $blackoutDays
+    }
     $runupDays    = if ($cfg.earnings_runup_days)    { [int]$cfg.earnings_runup_days    } else { 10 }
+    $runupBonus   = 0.0
+    if ($null -ne $cfg.earnings_runup_bonus) { $runupBonus = [double]$cfg.earnings_runup_bonus }
+    elseif (Get-Command Import-EarningsRuntimeConfig -ErrorAction SilentlyContinue) {
+        Import-EarningsRuntimeConfig
+        $runupBonus = [double]$script:EarningsRunupBonus
+    }
 
     # ── Step 1: Try Alpaca most-actives API first ────────────────────────────
     $actives = Get-MostActives $cfg 30
@@ -1232,7 +1243,12 @@ function Get-DynamicWatchlist {
                 }
             }
             $daysToER = if ($cfg.earnings_enabled) {
-                $v = Get-DaysToEarnings $sym
+                $v = $null
+                if ((Get-Command Test-EarningsSessionBlackoutOn -ErrorAction SilentlyContinue) -and (Test-EarningsSessionBlackoutOn) -and (Get-Command Get-SessionsToEarnings -ErrorAction SilentlyContinue)) {
+                    $v = Get-SessionsToEarnings $sym
+                } else {
+                    $v = Get-DaysToEarnings $sym
+                }
                 if ($null -eq $v) { -1 } else { [int]$v }
             } else { -1 }
 
@@ -1244,7 +1260,7 @@ function Get-DynamicWatchlist {
             }
 
             $c = Score-Candidate $sym $price $gapPct $rVol $dailyRangePct ([Math]::Abs($changePct)) `
-                                 $sessionFrac $newsInfo $daysToER $blackoutDays $runupDays $cycleCtx
+                                 $sessionFrac $newsInfo $daysToER $blackoutDays $runupDays $cycleCtx $runupBonus
             if ($null -eq $c) {
                 if (-not $rejectTally.ContainsKey("null_return")) { $rejectTally["null_return"] = 0 }
                 $rejectTally["null_return"]++

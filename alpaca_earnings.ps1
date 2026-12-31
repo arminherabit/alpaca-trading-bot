@@ -11,18 +11,23 @@
 # edge worth biasing toward.
 #
 # Strategy plug-in points:
-#   HARD REJECT:     symbol has earnings within $cfg.earnings_blackout_days
-#                    OR the calendar is stale / the symbol's date is unknown
-#                    inside the blackout window (fail-safe: block NEW entries)
-#   SCORE BONUS:     symbol has earnings in 3..$cfg.earnings_runup_days
+#   HARD REJECT:     symbol has earnings today or within the next
+#                    $cfg.earnings_blackout_sessions NYSE trading sessions
+#                    (weekends and NYSE holidays skipped), OR the calendar is
+#                    stale / the symbol's date is unknown (fail-safe: block
+#                    NEW entries). Rollback: earnings_session_blackout=false
+#                    restores calendar-day counting via earnings_blackout_days.
+#   SCORE BONUS:     S026 run-up bonus, default 0 (earnings_runup_bonus).
 #
 # Exports:
 #   Refresh-EarningsCalendar  $cfg [forceRefresh]   -> int (events cached)
 #   Get-DaysToEarnings        $symbol               -> int or $null
+#   Get-SessionsToEarnings    $symbol               -> int or $null
 #   Test-EarningsBlackout     $symbol $blackoutDays -> bool
 #   Test-EarningsCalendarHealthy                    -> bool
 #   Write-EarningsFreshnessAlert                    -> void
 #   Test-EarningsRefreshDue                         -> bool
+#   Get-EarningsPreExitDecision                     -> shadow pre-earnings exit
 #
 # Cache file schema (earnings_calendar.json):
 #   { last_refreshed, last_attempted, last_success, last_status, source,
@@ -54,6 +59,8 @@
 #   type=EARNINGS_DATA_STALE         -- calendar unhealthy, NEW entries blocked globally
 #   type=EARNINGS_SYMBOL_UNKNOWN     -- held/watchlist name has no usable date
 #   type=EARNINGS_SOURCE_DEGRADED    -- Nasdaq down for the ET day, Yahoo in use
+#   type=EARNINGS_SESSION_BLACKOUT   -- NEW entry blocked: report due today or within N sessions
+#   type=EARNINGS_PRE_EXIT_SHADOW    -- would close before earnings (shadow; no orders)
 # Deduped per ET day via dedupe_key.
 #
 # Past-date rule: a next date must be today or later to count as dated.
@@ -63,6 +70,18 @@
 $EarningsPath         = Join-Path $PSScriptRoot "earnings_calendar.json"
 $EarningsOverridePath = Join-Path $PSScriptRoot "data/earnings_override.json"
 $EarningsAlertsPath   = Join-Path $PSScriptRoot "data/alerts.jsonl"
+$EarningsPreExitShadowPath = Join-Path $PSScriptRoot "data/earnings_pre_exit_shadow.jsonl"
+$EarningsConfigPath   = Join-Path $PSScriptRoot "alpaca_config.json"
+
+# Session-blackout defaults. Live once merged. Tests may override via
+# $script:EarningsSessionBlackout / $script:EarningsBlackoutSessions.
+$script:EarningsSessionBlackout = $true
+$script:EarningsBlackoutSessions = 2
+$script:EarningsRunupBonus = 0.0
+$script:EarningsPreExitMode = "shadow"
+$script:EarningsPreExitAtr = 2.0
+$script:EarningsBlackoutLogged = @{}
+$script:EarningsConfigLoaded = $false
 
 # Same liquid universe the screener uses. Kept here so a Yahoo fallback refresh
 # can seed next-earnings dates without a circular dot-source.
@@ -142,6 +161,12 @@ function ConvertTo-EarningsEasternDate([string]$stamp) {
 }
 
 function Convert-YahooUnixToEtDate($unix) {
+    $dto = Convert-YahooUnixToEtDateTime $unix
+    if ($null -eq $dto) { return $null }
+    return $dto.ToString("yyyy-MM-dd")
+}
+
+function Convert-YahooUnixToEtDateTime($unix) {
     if ($null -eq $unix -or [string]::IsNullOrWhiteSpace([string]$unix)) { return $null }
     try {
         $n = [int64]$unix
@@ -149,10 +174,215 @@ function Convert-YahooUnixToEtDate($unix) {
         $utc = [datetime]::SpecifyKind([datetime]'1970-01-01', 'Utc').AddSeconds($n)
         try   { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time") }
         catch { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("America/New_York") }
-        return [System.TimeZoneInfo]::ConvertTimeFromUtc($utc, $tz).ToString("yyyy-MM-dd")
+        return [System.TimeZoneInfo]::ConvertTimeFromUtc($utc, $tz)
     } catch {
         return $null
     }
+}
+
+# ── NYSE trading calendar ─────────────────────────────────────────────────────
+# Weekends plus published NYSE holidays. Early-close days still count as
+# sessions. Used by the earnings blackout so a Friday entry cannot sit one
+# session ahead of a Monday report.
+
+function Get-WesternEasterSunday([int]$year) {
+    $a = $year % 19
+    $b = [int][Math]::Floor($year / 100)
+    $c = $year % 100
+    $d = [int][Math]::Floor($b / 4)
+    $e = $b % 4
+    $f = [int][Math]::Floor(($b + 8) / 25)
+    $g = [int][Math]::Floor(($b - $f + 1) / 3)
+    $h = (19 * $a + $b - $d - $g + 15) % 30
+    $i = [int][Math]::Floor($c / 4)
+    $k = $c % 4
+    $l = (32 + 2 * $e + 2 * $i - $h - $k) % 7
+    $m = [int][Math]::Floor(($a + 11 * $h + 22 * $l) / 451)
+    $month = [int][Math]::Floor(($h + $l - 7 * $m + 114) / 31)
+    $day = (($h + $l - 7 * $m + 114) % 31) + 1
+    return [datetime]::new($year, $month, $day)
+}
+
+function Get-NyseObservedFixedHoliday([datetime]$date) {
+    if ($date.DayOfWeek -eq [DayOfWeek]::Saturday) { return $date.AddDays(-1).Date }
+    if ($date.DayOfWeek -eq [DayOfWeek]::Sunday) { return $date.AddDays(1).Date }
+    return $date.Date
+}
+
+function Get-NthWeekdayOfMonth([int]$year, [int]$month, [DayOfWeek]$dow, [int]$n) {
+    $d = [datetime]::new($year, $month, 1)
+    while ($d.DayOfWeek -ne $dow) { $d = $d.AddDays(1) }
+    return $d.AddDays(7 * ($n - 1)).Date
+}
+
+function Get-LastWeekdayOfMonth([int]$year, [int]$month, [DayOfWeek]$dow) {
+    $d = [datetime]::new($year, $month, [datetime]::DaysInMonth($year, $month))
+    while ($d.DayOfWeek -ne $dow) { $d = $d.AddDays(-1) }
+    return $d.Date
+}
+
+function Get-NyseHolidayDates([int]$year) {
+    $out = New-Object 'System.Collections.Generic.HashSet[string]'
+    $add = {
+        param($dt)
+        if ($null -eq $dt) { return }
+        [void]$out.Add(([datetime]$dt).ToString("yyyy-MM-dd"))
+    }
+    # New Year's Day. Saturday -> prior Friday (which may fall in year-1).
+    & $add (Get-NyseObservedFixedHoliday ([datetime]::new($year, 1, 1)))
+    & $add (Get-NthWeekdayOfMonth $year 1 ([DayOfWeek]::Monday) 3)          # MLK
+    & $add (Get-NthWeekdayOfMonth $year 2 ([DayOfWeek]::Monday) 3)          # Presidents
+    & $add ((Get-WesternEasterSunday $year).AddDays(-2).Date)               # Good Friday
+    & $add (Get-LastWeekdayOfMonth $year 5 ([DayOfWeek]::Monday))           # Memorial
+    if ($year -ge 2022) {
+        & $add (Get-NyseObservedFixedHoliday ([datetime]::new($year, 6, 19)))  # Juneteenth
+    }
+    & $add (Get-NyseObservedFixedHoliday ([datetime]::new($year, 7, 4)))
+    & $add (Get-NthWeekdayOfMonth $year 9 ([DayOfWeek]::Monday) 1)          # Labor
+    & $add (Get-NthWeekdayOfMonth $year 11 ([DayOfWeek]::Thursday) 4)       # Thanksgiving
+    & $add (Get-NyseObservedFixedHoliday ([datetime]::new($year, 12, 25)))
+    # Next year's New Year's observed on Dec 31 of this year.
+    $nyNext = Get-NyseObservedFixedHoliday ([datetime]::new($year + 1, 1, 1))
+    if ($nyNext.Year -eq $year) { & $add $nyNext }
+    return $out
+}
+
+function Test-NyseHoliday([datetime]$date) {
+    $d = $date.Date
+    $want = $d.ToString("yyyy-MM-dd")
+    foreach ($h in @(Get-NyseHolidayDates $d.Year)) {
+        if ([string]$h -eq $want) { return $true }
+    }
+    return $false
+}
+
+function Test-NyseSession([datetime]$date) {
+    $d = $date.Date
+    if ($d.DayOfWeek -eq [DayOfWeek]::Saturday -or $d.DayOfWeek -eq [DayOfWeek]::Sunday) { return $false }
+    return -not (Test-NyseHoliday $d)
+}
+
+function Get-NyseNextSession([datetime]$date) {
+    $d = $date.Date.AddDays(1)
+    for ($i = 0; $i -lt 15; $i++) {
+        if (Test-NyseSession $d) { return $d }
+        $d = $d.AddDays(1)
+    }
+    return $d
+}
+
+function Get-NysePrevSession([datetime]$date) {
+    $d = $date.Date.AddDays(-1)
+    for ($i = 0; $i -lt 15; $i++) {
+        if (Test-NyseSession $d) { return $d }
+        $d = $d.AddDays(-1)
+    }
+    return $d
+}
+
+function Get-NyseSessionOnOrAfter([datetime]$date) {
+    $d = $date.Date
+    if (Test-NyseSession $d) { return $d }
+    return Get-NyseNextSession $d
+}
+
+function Get-NyseDateAfterSessions([datetime]$from, [int]$n) {
+    $d = $from.Date
+    $left = [Math]::Max(0, $n)
+    while ($left -gt 0) {
+        $d = Get-NyseNextSession $d
+        $left--
+    }
+    return $d
+}
+
+# Trading sessions from $from to $to.
+# Same session date -> 0. Friday -> Monday = 1. Holiday/weekend report dates
+# map forward to the next session (conservative: first session that can gap).
+function Get-NyseSessionsUntil([datetime]$from, [datetime]$to) {
+    $a = $from.Date
+    $b = Get-NyseSessionOnOrAfter $to.Date
+    if ($b -lt $a) { return -1 }
+    if ($b -eq $a) { return 0 }
+    $n = 0
+    $d = $a
+    while ($d -lt $b) {
+        $d = $d.AddDays(1)
+        if (Test-NyseSession $d) { $n++ }
+        if ($n -gt 400) { break }
+    }
+    return $n
+}
+
+function Get-EarningsTiming([string]$raw) {
+    if ([string]::IsNullOrWhiteSpace($raw)) { return "unknown" }
+    $t = $raw.Trim().ToLowerInvariant()
+    if ($t -match 'pre-market|premarket|before.?open|bmo|time-pre') { return "before_open" }
+    if ($t -match 'after-hours|after.?close|amc|time-after|post-market|postmarket') { return "after_close" }
+    return "unknown"
+}
+
+function Get-EarningsTimingFromEtDateTime($dto) {
+    if ($null -eq $dto) { return "unknown" }
+    $h = [int]$dto.Hour
+    $m = [int]$dto.Minute
+    # Midnight is a placeholder stamp, not a real before-open print.
+    if ($h -eq 0 -and $m -eq 0) { return "unknown" }
+    if ($h -lt 9 -or ($h -eq 9 -and $m -lt 30)) { return "before_open" }
+    if ($h -ge 16) { return "after_close" }
+    return "unknown"
+}
+
+# Last session whose close is still ahead of the report gap.
+# after_close: the report date's session (gap is the next open).
+# before_open / unknown: the prior session (conservative).
+function Get-LastCloseAheadOfEarnings([datetime]$reportDate, [string]$timing) {
+    $session = Get-NyseSessionOnOrAfter $reportDate.Date
+    $t = if ($timing) { $timing } else { "unknown" }
+    if ($t -eq "after_close") { return $session }
+    return Get-NysePrevSession $session
+}
+
+function Import-EarningsRuntimeConfig {
+    if ($script:EarningsConfigLoaded) { return }
+    $script:EarningsConfigLoaded = $true
+    if (-not (Test-Path $EarningsConfigPath)) { return }
+    try {
+        $cfg = Get-Content $EarningsConfigPath -Raw | ConvertFrom-Json
+        if ($null -ne $cfg.earnings_session_blackout) {
+            $script:EarningsSessionBlackout = [bool]$cfg.earnings_session_blackout
+        }
+        if ($null -ne $cfg.earnings_blackout_sessions) {
+            $script:EarningsBlackoutSessions = [int]$cfg.earnings_blackout_sessions
+        } elseif ($null -ne $cfg.earnings_blackout_days) {
+            $script:EarningsBlackoutSessions = [int]$cfg.earnings_blackout_days
+        }
+        if ($null -ne $cfg.earnings_runup_bonus) {
+            $script:EarningsRunupBonus = [double]$cfg.earnings_runup_bonus
+        }
+        if ($cfg.earnings_pre_exit_mode) {
+            $m = ([string]$cfg.earnings_pre_exit_mode).Trim().ToLower()
+            if ($m -in @("off", "shadow")) { $script:EarningsPreExitMode = $m }
+            else { $script:EarningsPreExitMode = "shadow" }
+        }
+        if ($null -ne $cfg.earnings_pre_exit_atr) {
+            $script:EarningsPreExitAtr = [double]$cfg.earnings_pre_exit_atr
+        }
+    } catch {}
+}
+
+function Test-EarningsSessionBlackoutOn {
+    Import-EarningsRuntimeConfig
+    return [bool]$script:EarningsSessionBlackout
+}
+
+function Get-EarningsBlackoutLimit([int]$blackoutDays = 2) {
+    Import-EarningsRuntimeConfig
+    if (Test-EarningsSessionBlackoutOn) {
+        if ($script:EarningsBlackoutSessions -gt 0) { return [int]$script:EarningsBlackoutSessions }
+        return [Math]::Max(0, $blackoutDays)
+    }
+    return [Math]::Max(0, $blackoutDays)
 }
 
 # ── Fund / ETF classification ─────────────────────────────────────────────────
@@ -185,7 +415,8 @@ function New-EarningsLookupResult {
         [bool]$JustReported = $false,
         [string]$Error = $null,
         [string]$Source = "",
-        [string]$QuoteType = ""
+        [string]$QuoteType = "",
+        [string]$Time = ""
     )
     return [pscustomobject]@{
         Ok           = $Ok
@@ -196,6 +427,8 @@ function New-EarningsLookupResult {
         Error        = $Error
         Source       = $Source
         QuoteType    = $QuoteType
+        Time         = $Time
+        Timing       = (Get-EarningsTiming $Time)
     }
 }
 
@@ -223,25 +456,28 @@ function ConvertTo-NormalizedEarningsLookup($info) {
     }
     $src = if ($info.Source) { [string]$info.Source } else { "" }
     $qt  = if ($info.QuoteType) { [string]$info.QuoteType } else { "" }
+    $tm  = ""
+    if ($info.Time) { $tm = [string]$info.Time }
+    elseif ($info.Timing -and [string]$info.Timing -ne "unknown") { $tm = [string]$info.Timing }
     if ($info.None -and -not $info.Unknown) {
-        return New-EarningsLookupResult -Ok $true -Date $null -None $true -Unknown $false -Source $src -QuoteType $qt
+        return New-EarningsLookupResult -Ok $true -Date $null -None $true -Unknown $false -Source $src -QuoteType $qt -Time $tm
     }
     if (-not $info.Date) {
         return New-EarningsLookupResult -Ok ([bool]$info.Ok) -Date $null -None ([bool]$info.None) `
-            -Unknown ([bool]$info.Unknown -or -not $info.Ok) -Error $info.Error -Source $src -QuoteType $qt
+            -Unknown ([bool]$info.Unknown -or -not $info.Ok) -Error $info.Error -Source $src -QuoteType $qt -Time $tm
     }
     $disp = Get-EarningsDateDisposition ([string]$info.Date)
     if ($disp -eq "upcoming") {
         return New-EarningsLookupResult -Ok $true -Date ([string]$info.Date) -None $false -Unknown $false `
-            -JustReported $false -Source $src -QuoteType $qt
+            -JustReported $false -Source $src -QuoteType $qt -Time $tm
     }
     if ($disp -eq "just_reported") {
         return New-EarningsLookupResult -Ok $true -Date ([string]$info.Date) -None $false -Unknown $false `
-            -JustReported $true -Source $src -QuoteType $qt
+            -JustReported $true -Source $src -QuoteType $qt -Time $tm
     }
     return New-EarningsLookupResult -Ok $false -Date ([string]$info.Date) -None $false -Unknown $true `
         -JustReported $false -Error ("earnings date {0} is in the past and no next date is posted" -f $info.Date) `
-        -Source $src -QuoteType $qt
+        -Source $src -QuoteType $qt -Time $tm
 }
 
 function Test-EarningsLookupUsable($info) {
@@ -355,7 +591,12 @@ function Get-EarningsCalendarHealth {
     param([int]$blackoutDays = 2, [int]$maxAgeHours = 48)
     $cal = Load-EarningsCalendar
     $today = (Get-Date).Date
-    $needThrough = $today.AddDays([Math]::Max(0, $blackoutDays))
+    $limit = Get-EarningsBlackoutLimit $blackoutDays
+    if (Test-EarningsSessionBlackoutOn) {
+        $needThrough = Get-NyseDateAfterSessions $today $limit
+    } else {
+        $needThrough = $today.AddDays([Math]::Max(0, $blackoutDays))
+    }
     $reasons = @()
 
     $successStamp = if ($cal.last_success) { [string]$cal.last_success } else { [string]$cal.last_refreshed }
@@ -802,11 +1043,18 @@ function ConvertFrom-YahooQuoteV7Result($quote) {
     # Next report window. Do NOT use earningsTimestamp -- that is the last
     # report for several liquid names (MSFT last=2026-10-28, next=2027-01-27).
     $start = $null
-    if ($null -ne $quote.earningsTimestampStart) { $start = Convert-YahooUnixToEtDate $quote.earningsTimestampStart }
-    if (-not $start -and $null -ne $quote.earningsTimestampEnd) { $start = Convert-YahooUnixToEtDate $quote.earningsTimestampEnd }
+    $startDto = $null
+    if ($null -ne $quote.earningsTimestampStart) { $startDto = Convert-YahooUnixToEtDateTime $quote.earningsTimestampStart }
+    if ($null -eq $startDto -and $null -ne $quote.earningsTimestampEnd) { $startDto = Convert-YahooUnixToEtDateTime $quote.earningsTimestampEnd }
+    if ($null -ne $startDto) { $start = $startDto.ToString("yyyy-MM-dd") }
+    $tm = ""
+    if ($null -ne $startDto) {
+        $guess = Get-EarningsTimingFromEtDateTime $startDto
+        if ($guess -ne "unknown") { $tm = $guess }
+    }
 
     if ($start) {
-        return ConvertTo-NormalizedEarningsLookup (New-EarningsLookupResult -Ok $true -Date $start -None $false -Unknown $false -Source "yahoo_v7" -QuoteType $qt)
+        return ConvertTo-NormalizedEarningsLookup (New-EarningsLookupResult -Ok $true -Date $start -None $false -Unknown $false -Source "yahoo_v7" -QuoteType $qt -Time $tm)
     }
     if ($isFund) {
         return New-EarningsLookupResult -Ok $true -Date $null -None $true -Unknown $false -Source "yahoo_v7" -QuoteType $qt
@@ -993,18 +1241,59 @@ function Set-CachedSymbolEarnings($cal, [string]$symbol, $info) {
     } elseif ($status -eq "just_reported") {
         $reason = ("reported {0}; next date not posted yet" -f $n.Date)
     }
+    $tm = ""
+    if ($n.Time) { $tm = [string]$n.Time }
+    elseif ($n.Timing) { $tm = [string]$n.Timing }
     $row = [pscustomobject]@{
         next_earnings_date = $(if ($n.Date) { $n.Date } else { $null })
         status             = $status
         source             = $src
         reason             = $reason
+        time               = $tm
+        timing             = (Get-EarningsTiming $tm)
         fetched_at         = (Get-Date).ToString("o")
     }
     $cal.symbols | Add-Member -NotePropertyName $sym -NotePropertyValue $row -Force
 }
 
+function Get-EarningsEventTiming([string]$symbol, [string]$date) {
+    $cal = Load-EarningsCalendar
+    $sym = $symbol.ToUpper()
+    foreach ($e in @($cal.events)) {
+        if ($null -eq $e) { continue }
+        if ([string]$e.symbol -ne $sym) { continue }
+        if ($date -and [string]$e.date -ne $date) { continue }
+        if ($e.time) { return Get-EarningsTiming ([string]$e.time) }
+        if ($e.timing) { return Get-EarningsTiming ([string]$e.timing) }
+    }
+    $cached = Get-CachedSymbolEarnings $cal $sym
+    if ($null -ne $cached) {
+        if ($cached.timing) { return Get-EarningsTiming ([string]$cached.timing) }
+        if ($cached.time) { return Get-EarningsTiming ([string]$cached.time) }
+    }
+    return "unknown"
+}
+
+function New-ResolvedEarningsDate {
+    param($Known, $Date, $Days, $Source, $Timing = "unknown")
+    $sessions = $null
+    if ($Known -and $Date) {
+        try {
+            $sessions = Get-NyseSessionsUntil (Get-Date).Date ([datetime]::Parse([string]$Date).Date)
+        } catch { $sessions = $null }
+    }
+    return [pscustomobject]@{
+        Known    = [bool]$Known
+        Date     = $Date
+        Days     = $Days
+        Sessions = $sessions
+        Timing   = $(if ($Timing) { $Timing } else { "unknown" })
+        Source   = $Source
+    }
+}
+
 function Resolve-SymbolEarningsDate([string]$symbol) {
-    # Returns @{ Known; Date; Days; Source } for the stock blackout.
+    # Returns @{ Known; Date; Days; Sessions; Timing; Source } for the stock blackout.
     # Does not change Get-DaysToEarnings / call-horizon behaviour.
     $sym = $symbol.ToUpper()
     $today = (Get-Date).Date
@@ -1014,15 +1303,23 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
             $dt = [datetime]::Parse($ovr).Date
             $disp = Get-EarningsDateDisposition ($dt.ToString("yyyy-MM-dd"))
             if ($disp -eq "expired") {
-                return [pscustomobject]@{ Known = $false; Date = $dt.ToString("yyyy-MM-dd"); Days = $null; Source = "override_expired" }
+                return New-ResolvedEarningsDate -Known $false -Date $dt.ToString("yyyy-MM-dd") -Days $null -Source "override_expired"
             }
-            return [pscustomobject]@{ Known = $true; Date = $dt.ToString("yyyy-MM-dd"); Days = [int](($dt - $today).TotalDays); Source = "override" }
+            $tm = "unknown"
+            try {
+                $ovrObj = Get-Content $EarningsOverridePath -Raw | ConvertFrom-Json
+                $row = $ovrObj.symbols.$sym
+                if ($row -and $row.time) { $tm = Get-EarningsTiming ([string]$row.time) }
+                elseif ($row -and $row.timing) { $tm = Get-EarningsTiming ([string]$row.timing) }
+            } catch {}
+            return New-ResolvedEarningsDate -Known $true -Date $dt.ToString("yyyy-MM-dd") -Days ([int](($dt - $today).TotalDays)) -Source "override" -Timing $tm
         } catch {}
     }
 
     $d = Get-DaysToEarnings $sym
     if ($null -ne $d) {
-        return [pscustomobject]@{ Known = $true; Date = $today.AddDays([int]$d).ToString("yyyy-MM-dd"); Days = [int]$d; Source = "calendar" }
+        $dtStr = $today.AddDays([int]$d).ToString("yyyy-MM-dd")
+        return New-ResolvedEarningsDate -Known $true -Date $dtStr -Days ([int]$d) -Source "calendar" -Timing (Get-EarningsEventTiming $sym $dtStr)
     }
 
     $cal = Load-EarningsCalendar
@@ -1031,7 +1328,7 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
         $status = [string]$cached.status
         if ($status -eq "none") {
             if (Test-EarningsKnownFund $sym) {
-                return [pscustomobject]@{ Known = $true; Date = $null; Days = $null; Source = "yahoo_none" }
+                return New-ResolvedEarningsDate -Known $true -Date $null -Days $null -Source "yahoo_none"
             }
             # Legacy stock 'none' is not trusted.
         } elseif ($status -eq "unknown") {
@@ -1039,24 +1336,28 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
             # this cycle (each bot cycle is a new process). Next refresh retries.
             $fetchedEt = ConvertTo-EarningsEasternDate ([string]$cached.fetched_at)
             if ($fetchedEt -eq (Get-EarningsEasternDate)) {
-                return [pscustomobject]@{ Known = $false; Date = $null; Days = $null; Source = "unknown" }
+                return New-ResolvedEarningsDate -Known $false -Date $null -Days $null -Source "unknown"
             }
         } elseif ($cached.next_earnings_date) {
             try {
                 $dt = [datetime]::Parse([string]$cached.next_earnings_date).Date
                 $disp = Get-EarningsDateDisposition ($dt.ToString("yyyy-MM-dd"))
+                $tm = "unknown"
+                if ($cached.timing) { $tm = Get-EarningsTiming ([string]$cached.timing) }
+                elseif ($cached.time) { $tm = Get-EarningsTiming ([string]$cached.time) }
                 if ($disp -eq "expired") {
                     $fetchedEt = ConvertTo-EarningsEasternDate ([string]$cached.fetched_at)
                     if ($fetchedEt -eq (Get-EarningsEasternDate) -and [string]$cached.status -eq "unknown") {
-                        return [pscustomobject]@{ Known = $false; Date = $dt.ToString("yyyy-MM-dd"); Days = $null; Source = "unknown" }
+                        return New-ResolvedEarningsDate -Known $false -Date $dt.ToString("yyyy-MM-dd") -Days $null -Source "unknown"
                     }
                     # Past date beyond grace: treat as unknown. Fall through to
                     # a live lookup unless we already tried today.
                     if ($fetchedEt -eq (Get-EarningsEasternDate)) {
-                        return [pscustomobject]@{ Known = $false; Date = $dt.ToString("yyyy-MM-dd"); Days = $null; Source = "unknown" }
+                        return New-ResolvedEarningsDate -Known $false -Date $dt.ToString("yyyy-MM-dd") -Days $null -Source "unknown"
                     }
                 } else {
-                    return [pscustomobject]@{ Known = $true; Date = $dt.ToString("yyyy-MM-dd"); Days = [int](($dt - $today).TotalDays); Source = $(if ($status -eq "just_reported" -or $disp -eq "just_reported") { "yahoo_just_reported" } else { "yahoo" }) }
+                    $src = $(if ($status -eq "just_reported" -or $disp -eq "just_reported") { "yahoo_just_reported" } else { "yahoo" })
+                    return New-ResolvedEarningsDate -Known $true -Date $dt.ToString("yyyy-MM-dd") -Days ([int](($dt - $today).TotalDays)) -Source $src -Timing $tm
                 }
             } catch {}
         }
@@ -1072,14 +1373,16 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
             Write-Host ("  [EARNINGS][WARN] could not persist Yahoo date for {0}: {1}" -f $sym, $_.Exception.Message) -ForegroundColor Yellow
         }
         if ($live.None -and -not $live.Unknown) {
-            return [pscustomobject]@{ Known = $true; Date = $null; Days = $null; Source = "yahoo_none" }
+            return New-ResolvedEarningsDate -Known $true -Date $null -Days $null -Source "yahoo_none"
         }
         if ($live.Date -and -not $live.Unknown) {
             $dt = [datetime]::Parse($live.Date).Date
-            return [pscustomobject]@{ Known = $true; Date = $live.Date; Days = [int](($dt - $today).TotalDays); Source = $(if ($live.JustReported) { "yahoo_just_reported" } elseif ($live.Source) { $live.Source } else { "yahoo" }) }
+            $src = $(if ($live.JustReported) { "yahoo_just_reported" } elseif ($live.Source) { $live.Source } else { "yahoo" })
+            $tm = if ($live.Timing) { [string]$live.Timing } elseif ($live.Time) { Get-EarningsTiming ([string]$live.Time) } else { "unknown" }
+            return New-ResolvedEarningsDate -Known $true -Date $live.Date -Days ([int](($dt - $today).TotalDays)) -Source $src -Timing $tm
         }
     }
-    return [pscustomobject]@{ Known = $false; Date = $null; Days = $null; Source = "unknown" }
+    return New-ResolvedEarningsDate -Known $false -Date $null -Days $null -Source "unknown"
 }
 
 # ── Refresh ───────────────────────────────────────────────────────────────────
@@ -1247,7 +1550,10 @@ function Invoke-YahooEarningsFallback($cal, [int]$lookaheadDays) {
             try {
                 $dt = [datetime]::Parse($info.Date).Date
                 if ($dt -ge $today -and $dt -le $through) {
-                    $events += [pscustomobject]@{ symbol = $sym; date = $info.Date; time = "" }
+                    $tm = ""
+                    if ($info.Time) { $tm = [string]$info.Time }
+                    elseif ($info.Timing) { $tm = [string]$info.Timing }
+                    $events += [pscustomobject]@{ symbol = $sym; date = $info.Date; time = $tm }
                 }
             } catch {}
         }
@@ -1297,6 +1603,47 @@ function Get-DaysToEarnings {
     return [int](([datetime]$next.date - $today).TotalDays)
 }
 
+function Get-SessionsToEarnings {
+    param([string]$symbol)
+    $info = Resolve-SymbolEarningsDate $symbol
+    if ($null -eq $info -or -not $info.Known) { return $null }
+    if ($null -eq $info.Sessions) { return $null }
+    return [int]$info.Sessions
+}
+
+function Test-EarningsInBlackoutWindow($info, [int]$blackoutDays = 2) {
+    if ($null -eq $info -or -not $info.Known) { return $true }
+    if ($null -eq $info.Days) { return $false }
+    if ([int]$info.Days -lt 0) { return $false }
+    $limit = Get-EarningsBlackoutLimit $blackoutDays
+    if (Test-EarningsSessionBlackoutOn) {
+        $sessions = $info.Sessions
+        if ($null -eq $sessions -and $info.Date) {
+            try { $sessions = Get-NyseSessionsUntil (Get-Date).Date ([datetime]::Parse([string]$info.Date).Date) } catch { $sessions = $null }
+        }
+        if ($null -eq $sessions) { return $true }
+        return ([int]$sessions -ge 0 -and [int]$sessions -le $limit)
+    }
+    return ([int]$info.Days -le $blackoutDays)
+}
+
+function Write-EarningsSessionBlackoutLog([string]$symbol, $info, [int]$limit) {
+    $sym = $symbol.ToUpper()
+    $et = Get-EarningsEasternDate
+    $key = "{0}:{1}" -f $et, $sym
+    if ($script:EarningsBlackoutLogged.ContainsKey($key)) { return }
+    $script:EarningsBlackoutLogged[$key] = $true
+    $sessions = if ($null -ne $info.Sessions) { [string]$info.Sessions } else { "?" }
+    $date = if ($info.Date) { [string]$info.Date } else { "unknown" }
+    $timing = if ($info.Timing) { [string]$info.Timing } else { "unknown" }
+    Write-Host ("  [EARNINGS][BLACKOUT] {0} report {1} in {2} trading session(s) (limit {3}, timing {4}) -- blocking NEW entries" -f `
+        $sym, $date, $sessions, $limit, $timing) -ForegroundColor DarkYellow
+    try {
+        Write-EarningsAlertRecord -Type "EARNINGS_SESSION_BLACKOUT" -Severity "warning" -GlobalBlock $false `
+            -Reasons @("report due today or within session blackout") -UnknownSymbols @($sym) -BlackoutDays $limit
+    } catch {}
+}
+
 function Test-EarningsBlackout {
     param([string]$symbol, [int]$blackoutDays = 2)
 
@@ -1305,8 +1652,16 @@ function Test-EarningsBlackout {
     $health = Get-EarningsCalendarHealth -blackoutDays $blackoutDays
     if (-not $health.Healthy) { return $true }
 
+    $limit = Get-EarningsBlackoutLimit $blackoutDays
     $d = Get-DaysToEarnings $symbol
-    if ($null -ne $d) { return ([int]$d -le $blackoutDays) }
+    if ($null -ne $d) {
+        $today = (Get-Date).Date
+        $dt = $today.AddDays([int]$d)
+        $info = New-ResolvedEarningsDate -Known $true -Date $dt.ToString("yyyy-MM-dd") -Days ([int]$d) -Source "calendar" -Timing (Get-EarningsEventTiming $symbol $dt.ToString("yyyy-MM-dd"))
+        $hit = Test-EarningsInBlackoutWindow $info $blackoutDays
+        if ($hit) { Write-EarningsSessionBlackoutLog $symbol $info $limit }
+        return $hit
+    }
 
     # Healthy market-wide coverage through the blackout window, and this
     # symbol is not listed: no report inside the window.
@@ -1323,5 +1678,106 @@ function Test-EarningsBlackout {
     # already happened, so this is not a blackout. Expired past dates never
     # reach here: Resolve-SymbolEarningsDate returns Known=$false for those.
     if ([int]$info.Days -lt 0) { return $false }
-    return ([int]$info.Days -le $blackoutDays)
+    $hit = Test-EarningsInBlackoutWindow $info $blackoutDays
+    if ($hit) { Write-EarningsSessionBlackoutLog $symbol $info $limit }
+    return $hit
+}
+
+# Pure decision for the shadow pre-earnings exit. Never places orders.
+# WouldClose = last close ahead of the report AND price is within $atrMult ATR of the stop.
+function Get-EarningsPreExitDecision {
+    param(
+        [string]$symbol,
+        [datetime]$asOf,
+        [double]$price,
+        [double]$stop,
+        [double]$atr,
+        [string]$side = "long",
+        $info = $null,
+        [double]$atrMult = 2.0
+    )
+    $r = [ordered]@{
+        Symbol = $symbol; AsOf = $asOf.ToString("yyyy-MM-dd"); WouldClose = $false
+        Reason = ""; ReportDate = $null; Timing = "unknown"; LastCloseAhead = $null
+        Price = $price; Stop = $stop; Atr = $atr; RoomAtr = $null; Side = $side
+    }
+    if ($null -eq $info) { $info = Resolve-SymbolEarningsDate $symbol }
+    if ($null -eq $info -or -not $info.Known -or -not $info.Date) {
+        $r.Reason = "no_report_date"; return [pscustomobject]$r
+    }
+    $r.ReportDate = [string]$info.Date
+    $r.Timing = if ($info.Timing) { [string]$info.Timing } else { "unknown" }
+    $last = Get-LastCloseAheadOfEarnings ([datetime]::Parse([string]$info.Date).Date) $r.Timing
+    $r.LastCloseAhead = $last.ToString("yyyy-MM-dd")
+    if ($asOf.Date -ne $last) {
+        $r.Reason = "not_last_close_ahead"; return [pscustomobject]$r
+    }
+    if ($atr -le 0 -or $price -le 0 -or $stop -le 0) {
+        $r.Reason = "atr_or_price_unavailable"; return [pscustomobject]$r
+    }
+    $room = [Math]::Abs($price - $stop) / $atr
+    $r.RoomAtr = [Math]::Round($room, 3)
+    if ($room -le $atrMult) {
+        $r.WouldClose = $true
+        $r.Reason = "would_close_before_earnings"
+    } else {
+        $r.Reason = "room_above_atr_limit"
+    }
+    return [pscustomobject]$r
+}
+
+function Write-EarningsPreExitShadowRecord($rec) {
+    $path = $EarningsPreExitShadowPath
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path $dir)) {
+        try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return }
+    }
+    $row = [ordered]@{
+        ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        et_date = Get-EarningsEasternDate
+        type = "EARNINGS_PRE_EXIT_SHADOW"
+        symbol = $rec.Symbol
+        as_of = $rec.AsOf
+        would_close = [bool]$rec.WouldClose
+        reason = $rec.Reason
+        report_date = $rec.ReportDate
+        timing = $rec.Timing
+        last_close_ahead = $rec.LastCloseAhead
+        price = $rec.Price
+        stop = $rec.Stop
+        atr = $rec.Atr
+        room_atr = $rec.RoomAtr
+        side = $rec.Side
+        outcome = "pending"
+        note = "shadow only: no orders placed. Later rows record closed-before vs held."
+    }
+    try {
+        ($row | ConvertTo-Json -Compress -Depth 6) | Add-Content -Path $path -Encoding utf8
+    } catch {
+        Write-Host ("  [EARNINGS][WARN] could not write pre-exit shadow file: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    }
+}
+
+function Write-EarningsPreExitFollowup {
+    param([string]$symbol, [string]$reportDate, [double]$price, [string]$heldOrClosed, [double]$pnl = 0, [double]$rMultiple = 0)
+    $path = $EarningsPreExitShadowPath
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path $dir)) {
+        try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return }
+    }
+    $row = [ordered]@{
+        ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        et_date = Get-EarningsEasternDate
+        type = "EARNINGS_PRE_EXIT_EVAL"
+        symbol = $symbol
+        report_date = $reportDate
+        price = $price
+        outcome = $heldOrClosed
+        pnl = $pnl
+        r_multiple = $rMultiple
+        note = "closed-before vs held evaluation; shadow only"
+    }
+    try {
+        ($row | ConvertTo-Json -Compress -Depth 6) | Add-Content -Path $path -Encoding utf8
+    } catch {}
 }

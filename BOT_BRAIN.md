@@ -391,13 +391,19 @@ past is `just_reported` (not blocked). Unhealthy calendar still blocks new
 entries globally. Monitor `data/alerts.jsonl`.
 
 ```
-days_to_earnings <= 2           -> HARD REJECT (gap risk through stops)
-days_to_earnings in (2, 10]     -> +1.0 screener score (run-up drift)
+report today or within 2 NYSE trading sessions -> HARD REJECT (gap risk through stops)
+S026 run-up bonus                              -> 0 (earnings_runup_bonus; rollback 1.0)
 ```
 
+Session counting skips weekends and NYSE holidays (Jan 1 closed). Rollback:
+`earnings_session_blackout=false` restores calendar-day counting.
+
 The blackout matters MORE in swing mode: a position held a week will often
-cross an earnings date that was 8 days out at entry. (Known gap: the bot does
-not yet force-exit an open position before earnings — see §13.)
+cross an earnings date that was 8 days out at entry. Open stock positions
+now have a **shadow** pre-earnings rule (`earnings_pre_exit_mode=shadow`):
+on the last close ahead of a report, if price is within 2 ATR of the stop,
+the bot logs `would close before earnings` and writes
+`data/earnings_pre_exit_shadow.jsonl`. No orders.
 
 ---
 
@@ -525,8 +531,10 @@ All persisted to the repo by the workflow after every run (`[skip ci]` commits).
 
 ### Known Gaps (deliberate, documented)
 
-- **No pre-earnings forced exit.** Entry blackout exists, but a position held
-  into week 2 can cross an earnings date. Next planned improvement.
+- **No live pre-earnings forced exit.** Entry blackout uses trading sessions.
+  Open stock positions log a shadow "would close before earnings" decision
+  when price is within 2 ATR of the stop on the last close ahead of a report.
+  Live exits are not shipped.
 - **No trailing stop after +2R.** BE-then-target only; ATR trailing is the
   natural upgrade once sample size justifies it.
 - **No partial exits.** Bracket-leg rebalancing race; deferred.

@@ -1764,6 +1764,89 @@ function Update-AggrShortShadowBook($cfg, $state) {
     $state.aggr_short_shadow_open = @($still)
 }
 
+# Shadow pre-earnings exit. Never places, modifies, or cancels orders.
+# On the last close ahead of a report, if price is within N ATR of the stop,
+# log 'would close before earnings' once and write the shadow record.
+function Invoke-AggrEarningsPreExitShadow($cfg, $state, $myPositions) {
+    Import-EarningsRuntimeConfig
+    $mode = [string]$script:EarningsPreExitMode
+    if ($cfg -and $cfg.earnings_pre_exit_mode) {
+        $mode = ([string]$cfg.earnings_pre_exit_mode).Trim().ToLower()
+    }
+    if ($mode -eq "off") { return }
+    $atrMult = 2.0
+    if ($null -ne $script:EarningsPreExitAtr) { $atrMult = [double]$script:EarningsPreExitAtr }
+    if ($cfg -and $null -ne $cfg.earnings_pre_exit_atr) { $atrMult = [double]$cfg.earnings_pre_exit_atr }
+
+    $etToday = (Get-EasternTime).Date
+    if (-not (Get-Member -InputObject $state -Name "aggr_earn_exit_logged" -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
+        $state | Add-Member -NotePropertyName "aggr_earn_exit_logged" -NotePropertyValue @() -Force
+    }
+    $logged = @(@($state.aggr_earn_exit_logged) | Where-Object { $_ -like ($etToday.ToString("yyyy-MM-dd") + ":*") })
+
+    foreach ($pos in @($myPositions)) {
+        if ($null -eq $pos -or $pos.asset_class -eq "us_option") { continue }
+        $sym = [string]$pos.symbol
+        $key = $etToday.ToString("yyyy-MM-dd") + ":" + $sym
+        $px = [double]$pos.current_price
+        $jr = Get-AggrJournalOpen $sym
+        $stop = 0.0
+        if ($jr -and $jr.stop) { $stop = [double]$jr.stop }
+        if ($stop -le 0) {
+            try {
+                $legs = Get-LiveExitLegs $cfg $pos
+                if ($legs -and $legs.stop) { $stop = [double]$legs.stop }
+            } catch {}
+        }
+        $bars = @()
+        try { $bars = @(Get-DailyBars $cfg $sym) } catch { $bars = @() }
+        $atr = 0.0
+        if ($bars.Count -ge 15) {
+            $a = Get-ATR $bars 14
+            if ($null -ne $a) { $atr = [double]$a }
+        }
+        $side = if ([string]$pos.side -eq "short") { "short" } else { "long" }
+        $info = $null
+        try { $info = Resolve-SymbolEarningsDate $sym } catch { $info = $null }
+        $dec = Get-EarningsPreExitDecision -symbol $sym -asOf $etToday -price $px -stop $stop -atr $atr -side $side -info $info -atrMult $atrMult
+
+        # Follow-up after the report: record held vs closed-before for later evaluation.
+        if ($info -and $info.Known -and $info.Date) {
+            try {
+                $rpt = [datetime]::Parse([string]$info.Date).Date
+                if ($etToday -gt $rpt) {
+                    $evalKey = "eval:" + $sym + ":" + $info.Date
+                    if ($logged -notcontains $evalKey) {
+                        Write-EarningsPreExitFollowup -symbol $sym -reportDate ([string]$info.Date) -price $px -heldOrClosed "held"
+                        $logged += $evalKey
+                        Write-Host ("  [AGGR][EARN-EXIT][SHADOW] {0} held through report {1} -- evaluation row written (no orders)" -f $sym, $info.Date) -ForegroundColor DarkCyan
+                    }
+                }
+            } catch {}
+        }
+
+        if ($logged -contains $key) { continue }
+        if ($dec.Reason -eq "not_last_close_ahead" -or $dec.Reason -eq "no_report_date") { continue }
+
+        $logged += $key
+        Write-EarningsPreExitShadowRecord $dec
+        if ($dec.WouldClose) {
+            Write-Host ("  [AGGR][EARN-EXIT][SHADOW] would close before earnings {0} {1} report {2} timing {3} room {4} ATR (limit {5}) -- shadow only, no orders" -f `
+                $sym, $side, $dec.ReportDate, $dec.Timing, $dec.RoomAtr, $atrMult) -ForegroundColor Yellow
+            try {
+                Write-EarningsAlertRecord -Type "EARNINGS_PRE_EXIT_SHADOW" -Severity "info" -GlobalBlock $false `
+                    -Reasons @("would close before earnings") -UnknownSymbols @($sym) -BlackoutDays 2
+            } catch {}
+            Write-AggrSkip @{ sym = $sym; event = "EARNINGS_PRE_EXIT_SHADOW"; skip_reason = "SHADOW_WOULD_CLOSE_BEFORE_EARNINGS"
+                              report_date = $dec.ReportDate; timing = $dec.Timing; room_atr = $dec.RoomAtr; price = $px; stop = $stop; atr = $atr }
+        } else {
+            Write-Host ("  [AGGR][EARN-EXIT][SHADOW] {0} last close ahead of report {1}: {2} (room {3} ATR) -- holding, no orders" -f `
+                $sym, $dec.ReportDate, $dec.Reason, $dec.RoomAtr) -ForegroundColor DarkGray
+        }
+    }
+    $state.aggr_earn_exit_logged = @($logged | Select-Object -Unique)
+}
+
 # Single entry point called from Run-Scan.
 function Invoke-AggrCycle($cfg, $state, $regime, $spyDaily, [double]$equity, [double]$bp, $myPositions, $allPositions, $workingOrderSyms, [bool]$inEntryWindow) {
     if (-not (Test-AggrEnabled $cfg)) { return }
@@ -1776,6 +1859,8 @@ function Invoke-AggrCycle($cfg, $state, $regime, $spyDaily, [double]$equity, [do
     try { Write-AggrLeveragedExtraShadow $cfg $state }
     catch { Write-Host ("  [AGGR][S010][SHADOW] log error: {0}" -f $_.Exception.Message) -ForegroundColor Red }
     Invoke-AggrManage $cfg $state $myPositions $allPositions
+    try { Invoke-AggrEarningsPreExitShadow $cfg $state $myPositions }
+    catch { Write-Host ("  [AGGR][EARN-EXIT][SHADOW] error: {0} -- no action" -f $_.Exception.Message) -ForegroundColor Red }
     try { $null = Invoke-AggrFlipBe $cfg $state $spyDaily $myPositions }
     catch { Write-Host ("  [AGGR][FLIP_BE] error: {0} -- no action" -f $_.Exception.Message) -ForegroundColor Red }
     if ($inEntryWindow) {

@@ -91,6 +91,12 @@ BeforeAll {
             if ($symbol -eq 'NVDA') { return 5 }
             return $null
         }
+        Mock Get-SessionsToEarnings {
+            param($symbol)
+            if ($symbol -eq 'EARN') { return 1 }
+            if ($symbol -eq 'NVDA') { return 5 }
+            return $null
+        }
         # The live calendar is stale; these fixtures exercise scoring, not the fail-safe.
         Mock Test-EarningsCalendarHealthy { $true }
         Mock Test-EarningsBlackout {
@@ -173,7 +179,7 @@ Describe 'Score-Candidate points' {
         $c.Points.S024 | Should -Be 0.8
         $c.Points.S025_base | Should -Be 1.5
         $c.Points.S025_lean | Should -Be 0.5
-        $c.Points.S026 | Should -Be 1.0
+        $c.Points.S026 | Should -Be 0.0
         $c.Points.S027_base | Should -Be 2.5
         $c.Points.S027_lean | Should -Be 1.0
         $c.Points.S028 | Should -Be 2.0
