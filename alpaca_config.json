@@ -58,8 +58,16 @@
   "news_min_mentions":       2,
 
   "earnings_enabled":        true,
+  "//earnings_session_blackout": "Live once merged. true = block NEW entries when a report is due today or within earnings_blackout_sessions NYSE trading sessions (weekends/holidays skipped, e.g. Jan 1 closed). false = rollback to calendar-day counting via earnings_blackout_days. Unknown before-open vs after-close timing is treated as before-open.",
+  "earnings_session_blackout": true,
+  "earnings_blackout_sessions": 2,
   "earnings_blackout_days":  2,
   "earnings_runup_days":     10,
+  "//earnings_runup_bonus": "S026 screener bonus for names 3..earnings_runup_days before a report. Default 0: the run-up did not help this holding period. Rollback: set to 1.0.",
+  "earnings_runup_bonus":    0,
+  "//earnings_pre_exit_mode": "Shadow rule for open stock positions. shadow = on the last close ahead of a report, if price is within earnings_pre_exit_atr ATR of the stop, log 'would close before earnings' and write data/earnings_pre_exit_shadow.jsonl. No orders. off = skip. live is not shipped.",
+  "earnings_pre_exit_mode":  "shadow",
+  "earnings_pre_exit_atr":   2.0,
 
   "cycle_screener_enabled":  true,
 
