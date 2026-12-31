@@ -74,6 +74,8 @@ $EarningsPath         = Join-Path $PSScriptRoot "earnings_calendar.json"
 $EarningsOverridePath = Join-Path $PSScriptRoot "data/earnings_override.json"
 $EarningsAlertsPath   = Join-Path $PSScriptRoot "data/alerts.jsonl"
 $EarningsPreExitShadowPath = Join-Path $PSScriptRoot "data/earnings_pre_exit_shadow.jsonl"
+$EarningsStatePath    = Join-Path $PSScriptRoot "alpaca_state.json"
+$EarningsJournalPath  = Join-Path $PSScriptRoot "alpaca_journal.json"
 $EarningsConfigPath   = Join-Path $PSScriptRoot "alpaca_config.json"
 
 # Session-blackout defaults. Live once merged. Tests may override via
@@ -85,6 +87,12 @@ $script:EarningsPreExitMode = "shadow"
 $script:EarningsPreExitAtr = 2.0
 $script:EarningsBlackoutLogged = @{}
 $script:EarningsConfigLoaded = $false
+
+# Live on merge: prune cache rows that are not universe / held / watchlist
+# after N days, and keep the 60% health check on that keep-set only.
+$script:EarningsCachePruneDays = 7
+$script:EarningsShadowLookupBlock = @{}
+$script:EarningsPruneLogged = $false
 
 # Same liquid universe the screener uses. Kept here so a Yahoo fallback refresh
 # can seed next-earnings dates without a circular dot-source.
@@ -556,6 +564,107 @@ function Load-EarningsCalendar {
 
 function Save-EarningsCalendar($cal) {
     $cal | ConvertTo-Json -Depth 8 | Set-Content $EarningsPath
+}
+
+function Import-EarningsPruneConfig {
+    if (-not (Test-Path $EarningsConfigPath)) { return }
+    try {
+        $cfg = Get-Content $EarningsConfigPath -Raw | ConvertFrom-Json
+        if ($null -ne $cfg.earnings_cache_prune_days) {
+            $script:EarningsCachePruneDays = [int]$cfg.earnings_cache_prune_days
+        }
+    } catch {}
+}
+
+function Get-EarningsHeldAndWatchSymbols {
+    $out = New-Object 'System.Collections.Generic.HashSet[string]'
+    $add = {
+        param($s)
+        if ([string]::IsNullOrWhiteSpace([string]$s)) { return }
+        [void]$out.Add(([string]$s).ToUpper())
+    }
+    if (Test-Path $EarningsStatePath) {
+        try {
+            $st = Get-Content $EarningsStatePath -Raw | ConvertFrom-Json
+            foreach ($s in @($st.active_watchlist)) { & $add $s }
+            foreach ($s in @($st.aggr_watchlist)) { & $add $s }
+        } catch {}
+    }
+    if (Test-Path $EarningsJournalPath) {
+        try {
+            $j = Get-Content $EarningsJournalPath -Raw | ConvertFrom-Json
+            foreach ($row in @($j.open)) { if ($row -and $row.symbol) { & $add $row.symbol } }
+        } catch {}
+    }
+    return $out
+}
+
+function Get-EarningsKeepSymbols {
+    Import-EarningsPruneConfig
+    $keep = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($s in @($EarningsFallbackSymbols)) { [void]$keep.Add($s.ToUpper()) }
+    foreach ($s in @("SPY", "QQQ")) { [void]$keep.Add($s) }
+    foreach ($s in @(Get-EarningsHeldAndWatchSymbols)) { [void]$keep.Add([string]$s) }
+    if (Test-Path $EarningsOverridePath) {
+        try {
+            $ovr = Get-Content $EarningsOverridePath -Raw | ConvertFrom-Json
+            if ($ovr -and $ovr.symbols) {
+                foreach ($n in @($ovr.symbols | Get-Member -MemberType NoteProperty | ForEach-Object { $_.Name })) {
+                    [void]$keep.Add($n.ToUpper())
+                }
+            }
+        } catch {}
+    }
+    return @($keep)
+}
+
+function Test-EarningsSymbolInKeepSet([string]$symbol) {
+    if ([string]::IsNullOrWhiteSpace($symbol)) { return $false }
+    return (@(Get-EarningsKeepSymbols) -contains $symbol.ToUpper())
+}
+
+function Register-EarningsShadowLookupBlock([string[]]$symbols) {
+    $script:EarningsShadowLookupBlock = @{}
+    foreach ($s in @($symbols)) {
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        $script:EarningsShadowLookupBlock[$s.ToUpper()] = $true
+    }
+}
+
+function Test-EarningsLookupAllowed([string]$symbol) {
+    if ([string]::IsNullOrWhiteSpace($symbol)) { return $false }
+    $sym = $symbol.ToUpper()
+    if ($script:EarningsShadowLookupBlock.ContainsKey($sym) -and -not (Test-EarningsSymbolInKeepSet $sym)) {
+        return $false
+    }
+    return $true
+}
+
+function Remove-StaleEarningsCacheSymbols($cal) {
+    Import-EarningsPruneConfig
+    if ($null -eq $cal -or $null -eq $cal.symbols) { return @() }
+    $keep = Get-EarningsKeepSymbols
+    $cutoff = (Get-Date).AddDays(-1 * [Math]::Max(0, [int]$script:EarningsCachePruneDays))
+    $removed = @()
+    $names = @($cal.symbols | Get-Member -MemberType NoteProperty | ForEach-Object { $_.Name })
+    foreach ($sym in $names) {
+        $u = $sym.ToUpper()
+        if (@($keep) -contains $u) { continue }
+        $row = $cal.symbols.$sym
+        $fetched = $null
+        if ($row -and $row.fetched_at) {
+            try { $fetched = [datetime]::Parse([string]$row.fetched_at) } catch { $fetched = $null }
+        }
+        if ($null -eq $fetched -or $fetched -lt $cutoff) {
+            $cal.symbols.PSObject.Properties.Remove($sym)
+            $removed += $u
+        }
+    }
+    if ($removed.Count -gt 0) {
+        Write-Host ("  [EARNINGS] pruned {0} cache symbol(s) outside universe/held/watchlist after {1}d: {2}" -f `
+            $removed.Count, $script:EarningsCachePruneDays, (($removed | Select-Object -First 20) -join ", ")) -ForegroundColor DarkGray
+    }
+    return @($removed)
 }
 
 function Get-EarningsOverrideDate([string]$symbol) {
@@ -1398,6 +1507,11 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
         }
     }
 
+    # Shadow movers and names outside the keep-set must not grow the cache.
+    if (-not (Test-EarningsLookupAllowed $sym)) {
+        return [pscustomobject]@{ Known = $false; Date = $null; Days = $null; Source = "lookup_skipped" }
+    }
+
     # On-demand Yahoo lookup when the 14-day events list has no row for this name.
     $live = ConvertTo-NormalizedEarningsLookup (Resolve-YahooEarningsForSymbol $sym)
     if ($live) {
@@ -1426,6 +1540,8 @@ function Refresh-EarningsCalendar {
     param($cfg, [switch]$Force, [int]$lookaheadDays = 14)
 
     $cal = Load-EarningsCalendar
+    $pruned = @(Remove-StaleEarningsCacheSymbols $cal)
+    if ($pruned.Count -gt 0) { try { Save-EarningsCalendar $cal } catch {} }
     $blackoutDays = 2
     if ($cfg -and $cfg.earnings_blackout_days) { $blackoutDays = [int]$cfg.earnings_blackout_days }
 
@@ -1529,18 +1645,14 @@ function Refresh-EarningsCalendar {
 function Invoke-YahooEarningsFallback($cal, [int]$lookaheadDays) {
     $today = (Get-Date).Date
     $through = $today.AddDays($lookaheadDays - 1)
-    $symbols = @($EarningsFallbackSymbols)
-    if (Test-Path $EarningsOverridePath) {
-        try {
-            $ovr = Get-Content $EarningsOverridePath -Raw | ConvertFrom-Json
-            if ($ovr -and $ovr.symbols) {
-                $symbols += @($ovr.symbols | Get-Member -MemberType NoteProperty | ForEach-Object { $_.Name })
-            }
-        } catch {}
-    }
-    # Also refresh names already in the per-symbol cache (watchlist/on-demand).
+    $null = Remove-StaleEarningsCacheSymbols $cal
+    $keep = @(Get-EarningsKeepSymbols)
+    $symbols = @($keep)
+    # Refresh cached keep-set names (held/watchlist) but do not re-fetch pruned pennies.
     if ($cal.symbols) {
-        $symbols += @($cal.symbols | Get-Member -MemberType NoteProperty | ForEach-Object { $_.Name })
+        foreach ($n in @($cal.symbols | Get-Member -MemberType NoteProperty | ForEach-Object { $_.Name })) {
+            if ($keep -contains $n.ToUpper()) { $symbols += $n.ToUpper() }
+        }
     }
     $symbols = @($symbols | ForEach-Object { $_.ToUpper() } | Select-Object -Unique)
 
@@ -1604,7 +1716,19 @@ function Invoke-YahooEarningsFallback($cal, [int]$lookaheadDays) {
     }
     # Need a usable majority; unparsed/unknown pages do not count as OK.
     # A handful of misses can be filled on demand later and stay per-symbol blocked.
-    if ($ok -lt [Math]::Max(5, [int]($symbols.Count * 0.6))) {
+    # 60% health uses the keep-set (universe + held + watchlist), not every
+    # cached penny name. Unknown pennies must not block the whole book.
+    $healthNames = @($symbols | Where-Object { $keep -contains $_ })
+    if ($healthNames.Count -eq 0) { $healthNames = @($symbols) }
+    $healthOk = 0
+    foreach ($hs in $healthNames) {
+        $row = Get-CachedSymbolEarnings $cal $hs
+        if ($null -eq $row) { continue }
+        $st = [string]$row.status
+        if ($st -eq "dated" -or $st -eq "just_reported") { $healthOk++; continue }
+        if ($st -eq "none" -and (Test-EarningsKnownFund $hs)) { $healthOk++ }
+    }
+    if ($healthOk -lt [Math]::Max(5, [int]($healthNames.Count * 0.6))) {
         Write-Host "  [EARNINGS] Yahoo fallback coverage too thin -- calendar stays unhealthy" -ForegroundColor DarkYellow
         return [pscustomobject]@{ Ok = $false; Fetched = $ok; Failed = $fail }
     }

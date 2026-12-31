@@ -643,6 +643,72 @@ function Get-TopMoversUri([int]$top = 20) {
     return "https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=$top"
 }
 
+$script:PoolLiquidityShadowPath = Join-Path $PSScriptRoot "data/pool_liquidity_shadow.jsonl"
+
+function Get-PoolLiquidityMode($cfg) {
+    $raw = $null
+    if ($null -ne $cfg -and $null -ne $cfg.pool_liquidity_mode) { $raw = [string]$cfg.pool_liquidity_mode }
+    $m = if ($raw) { $raw.Trim().ToLower() } else { "shadow" }
+    if ($m -in @("off", "shadow", "live")) { return $m }
+    return "shadow"
+}
+
+function Get-PoolMinPrice($cfg) {
+    if ($null -ne $cfg -and $null -ne $cfg.pool_min_price) { return [double]$cfg.pool_min_price }
+    return 10.0
+}
+
+function Get-PoolMinDollarVolume($cfg) {
+    if ($null -ne $cfg -and $null -ne $cfg.pool_min_dollar_volume) { return [double]$cfg.pool_min_dollar_volume }
+    return 100000000.0
+}
+
+function Get-AvgDollarVolume($bars, [int]$days = 20) {
+    $rows = @($bars | Where-Object { $_ -and $null -ne $_.Close -and $null -ne $_.Volume })
+    if ($rows.Count -eq 0) { return $null }
+    $take = @($rows | Select-Object -Last $days)
+    if ($take.Count -eq 0) { return $null }
+    $sum = 0.0
+    foreach ($b in $take) { $sum += ([double]$b.Close * [double]$b.Volume) }
+    return ($sum / $take.Count)
+}
+
+function Test-LivePriceBand([double]$price, $cfg) {
+    $floor = Get-PoolMinPrice $cfg
+    if ($price -lt $floor) { return $false }
+    if ((Get-PoolLiquidityMode $cfg) -eq "live") { return $true }
+    return ($price -le 500)
+}
+
+function Write-PoolLiquidityShadow($cfg, $liveNames, $shadowNames, $wouldAdd, $wouldDrop, $details) {
+    $path = $script:PoolLiquidityShadowPath
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path $dir)) {
+        try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return }
+    }
+    $et = ""
+    try { $et = (Get-EasternTime).ToString("yyyy-MM-dd") } catch { $et = (Get-Date).ToString("yyyy-MM-dd") }
+    $row = [ordered]@{
+        ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        et_date = $et
+        type = "POOL_LIQUIDITY_SHADOW"
+        mode = (Get-PoolLiquidityMode $cfg)
+        min_price = (Get-PoolMinPrice $cfg)
+        min_dollar_volume = (Get-PoolMinDollarVolume $cfg)
+        live = @($liveNames)
+        shadow = @($shadowNames)
+        would_add = @($wouldAdd)
+        would_drop = @($wouldDrop)
+        details = $details
+        note = "shadow pool only; live watchlist unchanged. Flip pool_liquidity_mode to live after ~30 sessions."
+    }
+    try {
+        ($row | ConvertTo-Json -Compress -Depth 8) | Add-Content -Path $path -Encoding utf8
+    } catch {
+        Write-Host ("  [SCREENER][POOL][SHADOW] could not write shadow file: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    }
+}
+
 function Get-MoversMode($cfg) {
     $raw = $null
     if ($null -ne $cfg -and $null -ne $cfg.aggr -and $null -ne $cfg.aggr.movers_mode) {
@@ -782,8 +848,14 @@ function Score-Candidate {
         return [pscustomobject]@{ Symbol = $symbol; Rejected = $true; Reason = "leveraged_etf_blocked" }
     }
 
-    # ── 1. Price filter (hard reject outside $10-$500) ──────────────────────
-    if ($price -lt 10 -or $price -gt 500) {
+    # ── 1. Price filter. Live default keeps $10-$500. The $10 floor always
+    # stays. Live dollar-volume mode (pool_liquidity_mode=live) drops the
+    # $500 cap; the caller applies the dollar-volume floor first.
+    $poolMode = if ($script:PoolLiquidityMode) { [string]$script:PoolLiquidityMode } else { "shadow" }
+    if ($price -lt 10) {
+        return [pscustomobject]@{ Symbol = $symbol; Rejected = $true; Reason = "price_out_of_range" }
+    }
+    if ($poolMode -ne "live" -and $price -gt 500) {
         return [pscustomobject]@{ Symbol = $symbol; Rejected = $true; Reason = "price_out_of_range" }
     }
 
@@ -1050,6 +1122,9 @@ function Get-DynamicWatchlist {
     $script:ScreenerMoversCount  = 0
     $logEnabled = Test-ScreenerLogEnabled
     $runId = [guid]::NewGuid().ToString("N")
+    $script:PoolLiquidityMode = Get-PoolLiquidityMode $cfg
+    $poolMinPrice = Get-PoolMinPrice $cfg
+    $poolMinDv = Get-PoolMinDollarVolume $cfg
 
     # Build a local candidate pool (script-scope $UNIVERSE is immutable inside function)
     $pool = [System.Collections.Generic.List[string]]::new()
@@ -1117,6 +1192,9 @@ function Get-DynamicWatchlist {
         $moverSyms = @(Get-MoverSymbols $movers)
         $wouldAdd = @($moverSyms | Where-Object { -not $pool.Contains($_) } | Select-Object -Unique)
         if ($moversMode -eq "shadow") {
+            if (Get-Command Register-EarningsShadowLookupBlock -ErrorAction SilentlyContinue) {
+                Register-EarningsShadowLookupBlock $wouldAdd
+            }
             if ($wouldAdd.Count -gt 0) {
                 Write-Host ("  [SCREENER][MOVERS][SHADOW] would add {0}: {1}" -f $wouldAdd.Count, ($wouldAdd -join ",")) -ForegroundColor DarkCyan
             } else {
@@ -1205,6 +1283,51 @@ function Get-DynamicWatchlist {
             $prevVol   = if ($prev.v)  { [double]$prev.v  } else { 0 }
 
             if ($prevClose -le 0 -or $price -le 0) { continue }
+
+            # Live prune: price floor (and the live $500 cap while pool mode
+            # is shadow/off) runs BEFORE the earnings lookup so penny names
+            # never enter the earnings cache.
+            if ($price -lt $poolMinPrice -or -not (Test-LivePriceBand $price $cfg)) {
+                $r = "price_out_of_range"
+                if (-not $rejectTally.ContainsKey($r)) { $rejectTally[$r] = 0 }
+                $rejectTally[$r]++
+                if ($logEnabled) {
+                    try {
+                        Add-ScreenerScoreLogRow ([ordered]@{
+                            type = "reject"; run_id = $runId; sym = $sym; reason = $r
+                            price = [Math]::Round($price, 2); gap_pct = $null; change_pct = $null
+                            rvol = $null; range_pct = $null
+                            sector = $(if (Get-Command Get-TickerSector -ErrorAction SilentlyContinue) { Get-TickerSector $sym } else { $null })
+                            sector_heat = $null
+                        })
+                    } catch {
+                        Write-ScreenerLogWarning ("row collection failed: {0}" -f $_.Exception.Message)
+                    }
+                }
+                continue
+            }
+            if ($script:PoolLiquidityMode -eq "live") {
+                $adv = $null
+                try {
+                    $barsDv = @(Get-DailyBars $cfg $sym 40)
+                    $adv = Get-AvgDollarVolume $barsDv 20
+                } catch { $adv = $null }
+                $inCore = ($UNIVERSE -contains $sym) -or ($CORE_TICKERS -contains $sym)
+                if ($null -eq $adv) {
+                    if (-not $inCore) {
+                        $r = "dollar_volume_unavailable"
+                        if (-not $rejectTally.ContainsKey($r)) { $rejectTally[$r] = 0 }
+                        $rejectTally[$r]++
+                        continue
+                    }
+                } elseif ([double]$adv -lt $poolMinDv) {
+                    $r = "low_dollar_volume"
+                    if (-not $rejectTally.ContainsKey($r)) { $rejectTally[$r] = 0 }
+                    $rejectTally[$r]++
+                    Write-Host ("  [SCREENER][POOL] {0} 20d dollar volume {1:N0} < {2:N0} -- rejected" -f $sym, $adv, $poolMinDv) -ForegroundColor DarkGray
+                    continue
+                }
+            }
 
             # Calculate metrics
             $gapPct        = ($dayOpen - $prevClose) / $prevClose * 100
@@ -1350,6 +1473,47 @@ function Get-DynamicWatchlist {
             "$($_.Name)=$($_.Value)"
         }) -join " ")
         Write-Host ("  [SCREENER] Rejects ({0} candidates): {1}" -f $candidates.Count, $summary) -ForegroundColor DarkGray
+    }
+
+    # Shadow dollar-volume pool: live watchlist stays on the $10-$500 band.
+    # Log names the new pool would add (e.g. MU, META above $500) or drop.
+    if ($script:PoolLiquidityMode -ne "off") {
+        try {
+            $livePool = @()
+            $shadowPool = @()
+            $details = @()
+            foreach ($sym in @($snapshots | Get-Member -MemberType NoteProperty).Name) {
+                $s = $snapshots.$sym
+                if ($null -eq $s) { continue }
+                $px = 0.0
+                if ($null -ne $s.latestTrade -and $s.latestTrade.p) { $px = [double]$s.latestTrade.p }
+                elseif ($null -ne $s.dailyBar -and $s.dailyBar.c) { $px = [double]$s.dailyBar.c }
+                if ($px -lt $poolMinPrice) { continue }
+                $liveOk = ($px -le 500)
+                if ($liveOk) { $livePool += $sym }
+                $adv = $null
+                try { $adv = Get-AvgDollarVolume (@(Get-DailyBars $cfg $sym 40)) 20 } catch { $adv = $null }
+                $inCore = ($UNIVERSE -contains $sym) -or ($CORE_TICKERS -contains $sym)
+                $shadowOk = $false
+                if ($null -eq $adv) {
+                    # Bars unavailable: do not invent an add/drop. Keep the live decision.
+                    $shadowOk = $liveOk -or $inCore
+                } else {
+                    $shadowOk = ([double]$adv -ge $poolMinDv)
+                }
+                if ($shadowOk) { $shadowPool += $sym }
+                $details += [ordered]@{ sym = $sym; price = [Math]::Round($px, 2); dollar_volume = $adv; live = $liveOk; shadow = $shadowOk }
+            }
+            $wouldAddPool = @($shadowPool | Where-Object { $livePool -notcontains $_ } | Select-Object -Unique)
+            $wouldDropPool = @($livePool | Where-Object { $shadowPool -notcontains $_ } | Select-Object -Unique)
+            Write-Host ("  [SCREENER][POOL][{0}] would add {1}: {2}" -f `
+                $script:PoolLiquidityMode.ToUpper(), $wouldAddPool.Count, $(if ($wouldAddPool.Count) { $wouldAddPool -join "," } else { "-" })) -ForegroundColor DarkCyan
+            Write-Host ("  [SCREENER][POOL][{0}] would drop {1}: {2}" -f `
+                $script:PoolLiquidityMode.ToUpper(), $wouldDropPool.Count, $(if ($wouldDropPool.Count) { $wouldDropPool -join "," } else { "-" })) -ForegroundColor DarkCyan
+            Write-PoolLiquidityShadow $cfg $livePool $shadowPool $wouldAddPool $wouldDropPool $details
+        } catch {
+            Write-Host ("  [SCREENER][POOL][SHADOW] evaluation failed: {0} -- live pool unchanged" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
     }
 
     # ── Step 5: Rank and select ──────────────────────────────────────────────
