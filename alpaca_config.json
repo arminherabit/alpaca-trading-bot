@@ -71,6 +71,13 @@
 
   "cycle_screener_enabled":  true,
 
+  "//pool_liquidity_mode": "Dollar-volume pool (review 2026-12-31). Default shadow: live pool stays $10-$500; each screener run logs names the new pool would add/drop vs live in data/pool_liquidity_shadow.jsonl for ~30 sessions. Keep the $10 floor. Flip to live only after that review: set pool_liquidity_mode=live. Live keeps price >= pool_min_price, drops the $500 cap, and requires 20-day average dollar volume >= pool_min_dollar_volume (default 100000000). off = skip the shadow compare. Rollback from live: shadow.",
+  "pool_liquidity_mode": "shadow",
+  "pool_min_price": 10,
+  "pool_min_dollar_volume": 100000000,
+  "//earnings_cache_prune_days": "LIVE on merge. Drop earnings-cache symbols that are not in the fixed universe, held journal names, or watchlist after this many days. Shadow movers are not added to the earnings lookup set. The 60% Yahoo health check counts only the keep-set.",
+  "earnings_cache_prune_days": 7,
+
   "//aggr": "Swing Aggressive Mode, spec v1.2 (Opus Aggressive Swing). enabled+dry_run=false => live PAPER orders for stocks (AGSW_*) and calls (SWCALL_*). Legacy entry loop skipped while dry_run=false; legacy exits still manage legacy-held stocks. Legacy-held stocks do NOT consume aggr stock slots; they DO count toward portfolio heat. bp_cap_divisor left at 5 (undecided). No partials anywhere: partial_exit_r=0 (stocks) and call_partial_r=0 (calls) disable them. NEUTRAL regime = half size (alpaca_regime.ps1).",
   "aggr": {
     "enabled": true,

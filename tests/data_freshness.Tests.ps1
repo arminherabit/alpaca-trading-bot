@@ -449,8 +449,9 @@ Describe 'Earnings fail-safe' {
         $cal.symbols.MSFT.next_earnings_date | Should -Be '2027-01-27'
         $cal.symbols.GLD.status | Should -Be 'none'
         $cal.symbols.SOXX.status | Should -Be 'none'
-        $cal.symbols.AMOD.status | Should -Be 'unknown'
-        Test-EarningsBlackout 'AMOD' 2 | Should -BeTrue
+        # AMOD is outside universe/held/watchlist. Refresh no longer re-fetches
+        # it; a missing fetched_at is treated as stale and the row is pruned.
+        $cal.symbols.PSObject.Properties.Name | Should -Not -Contain 'AMOD'
         Test-EarningsBlackout 'MSFT' 2 | Should -BeFalse
         Test-EarningsBlackout 'GLD' 2 | Should -BeFalse
     }
