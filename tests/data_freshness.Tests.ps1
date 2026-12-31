@@ -516,9 +516,51 @@ Describe 'Earnings fail-safe' {
         @($cal.log_state.unknown_detail_logged).Count | Should -Be 2
         $lines = @(Get-Content $EarningsAlertsPath | Where-Object { $_ })
         $unknownRows = @($lines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.type -eq 'EARNINGS_SYMBOL_UNKNOWN' })
-        $unknownRows.Count | Should -Be 1
-        @($unknownRows[0].unknown_symbols) | Should -Contain 'ANT'
-        @($unknownRows[0].unknown_symbols) | Should -Contain 'COPR'
+        $unknownRows.Count | Should -Be 2
+        $alerted = @($unknownRows | ForEach-Object { @($_.unknown_symbols) } )
+        $alerted | Should -Contain 'ANT'
+        $alerted | Should -Contain 'COPR'
+        @($unknownRows | ForEach-Object { $_.dedupe_key }) | Should -Contain ('EARNINGS_SYMBOL_UNKNOWN:{0}:ANT' -f (Get-EarningsEasternDate))
+    }
+
+    It 'alerts a symbol that becomes unknown later the same ET day and does not repeat it' {
+        $today = (Get-Date).Date
+        $et = Get-EarningsEasternDate
+        # Legacy morning alert listed only ANT. Later names must still alert.
+        $legacy = [ordered]@{
+            ts = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            et_date = $et
+            type = 'EARNINGS_SYMBOL_UNKNOWN'
+            severity = 'warning'
+            global_block = $false
+            dedupe_key = "EARNINGS_SYMBOL_UNKNOWN:$et"
+            unknown_symbols = @('ANT')
+        }
+        ($legacy | ConvertTo-Json -Compress) | Set-Content $EarningsAlertsPath
+        WriteCal @{
+            last_success     = (Get-Date).ToString('o')
+            last_refreshed   = (Get-Date).ToString('o')
+            last_status      = 'fallback_ok'
+            source           = 'yahoo'
+            coverage_from    = $today.ToString('yyyy-MM-dd')
+            coverage_through = $today.AddDays(13).ToString('yyyy-MM-dd')
+            coverage_mode    = 'yahoo_symbols'
+            events           = @()
+            symbols          = @{
+                ANT  = @{ next_earnings_date = $null; status = 'unknown'; source = 'yahoo'; reason = 'no earningsTimestampStart' }
+                AMOD = @{ next_earnings_date = '2024-11-18'; status = 'unknown'; source = 'yahoo_v7'; reason = 'earnings date 2024-11-18 is in the past and no next date is posted' }
+                GLD  = @{ next_earnings_date = $null; status = 'none'; source = 'yahoo' }
+            }
+        }
+        Write-EarningsFreshnessAlert -blackoutDays 2 -Symbols @('ANT','AMOD','GLD')
+        Write-EarningsFreshnessAlert -blackoutDays 2 -Symbols @('ANT','AMOD','GLD')
+        $rows = @(Get-Content $EarningsAlertsPath | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.type -eq 'EARNINGS_SYMBOL_UNKNOWN' })
+        $rows.Count | Should -Be 2
+        @($rows | Where-Object { $_.dedupe_key -eq "EARNINGS_SYMBOL_UNKNOWN:$et" }).Count | Should -Be 1
+        $amod = @($rows | Where-Object { $_.dedupe_key -eq "EARNINGS_SYMBOL_UNKNOWN:${et}:AMOD" })
+        $amod.Count | Should -Be 1
+        @($amod[0].unknown_symbols) | Should -Contain 'AMOD'
+        @($rows | Where-Object { @($_.unknown_symbols) -contains 'ANT' -and $_.dedupe_key -like '*:ANT' }).Count | Should -Be 0
     }
 
     It 'refreshes earnings before the open-session health check and entry gating' {

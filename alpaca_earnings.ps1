@@ -61,7 +61,10 @@
 #   type=EARNINGS_SOURCE_DEGRADED    -- Nasdaq down for the ET day, Yahoo in use
 #   type=EARNINGS_SESSION_BLACKOUT   -- NEW entry blocked: report due today or within N sessions
 #   type=EARNINGS_PRE_EXIT_SHADOW    -- would close before earnings (shadow; no orders)
-# Deduped per ET day via dedupe_key.
+# Deduped via dedupe_key:
+#   EARNINGS_DATA_STALE / EARNINGS_SOURCE_DEGRADED  -- once per ET day
+#   EARNINGS_SYMBOL_UNKNOWN / EARNINGS_SESSION_BLACKOUT / EARNINGS_PRE_EXIT_SHADOW
+#     -- once per symbol per ET day, so a later unknown name is not silent.
 #
 # Past-date rule: a next date must be today or later to count as dated.
 # A date 1..7 days in the past is just_reported (Yahoo lag after a print).
@@ -745,6 +748,38 @@ function Write-EarningsNasdaqUnavailable {
         -Reasons @("Nasdaq unavailable, using Yahoo", $why) -UnknownSymbols @() -BlackoutDays $BlackoutDays
 }
 
+function Test-EarningsAlertPerSymbol([string]$Type) {
+    return @("EARNINGS_SYMBOL_UNKNOWN", "EARNINGS_SESSION_BLACKOUT", "EARNINGS_PRE_EXIT_SHADOW") -contains $Type
+}
+
+function Test-EarningsAlertAlreadyWritten([string]$path, [string]$Type, [string]$etDate, [string]$symbol) {
+    if (-not (Test-Path $path)) { return $false }
+    $dayKey = "{0}:{1}" -f $Type, $etDate
+    $symKey = $null
+    if ($symbol) { $symKey = "{0}:{1}:{2}" -f $Type, $etDate, $symbol.ToUpper() }
+    try {
+        foreach ($line in @(Get-Content $path -ErrorAction SilentlyContinue)) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            try {
+                $row = $line | ConvertFrom-Json
+                $key = [string]$row.dedupe_key
+                if ($symKey -and $key -eq $symKey) { return $true }
+                if (-not (Test-EarningsAlertPerSymbol $Type)) {
+                    if ($key -eq $dayKey) { return $true }
+                    continue
+                }
+                # Legacy day-level unknown alert: it covers only the symbols it listed.
+                # A name that became unknown later that day must still alert.
+                if ($key -eq $dayKey -and $symbol) {
+                    $listed = @($row.unknown_symbols | ForEach-Object { ([string]$_).ToUpper() })
+                    if ($listed -contains $symbol.ToUpper()) { return $true }
+                }
+            } catch {}
+        }
+    } catch {}
+    return $false
+}
+
 function Write-EarningsAlertRecord {
     param(
         [string]$Type,
@@ -755,44 +790,44 @@ function Write-EarningsAlertRecord {
         [int]$BlackoutDays = 2
     )
     $etDate = Get-EarningsEasternDate
-    $dedupe = "{0}:{1}" -f $Type, $etDate
     $path = $EarningsAlertsPath
     if ([string]::IsNullOrWhiteSpace($path)) { return }
     $dir = Split-Path -Parent $path
     if ($dir -and -not (Test-Path $dir)) {
         try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return }
     }
-    if (Test-Path $path) {
-        try {
-            foreach ($line in @(Get-Content $path -ErrorAction SilentlyContinue)) {
-                if ([string]::IsNullOrWhiteSpace($line)) { continue }
-                try {
-                    $row = $line | ConvertFrom-Json
-                    if ([string]$row.dedupe_key -eq $dedupe) { return }
-                } catch {}
-            }
-        } catch {}
+
+    $targets = @("")
+    if (Test-EarningsAlertPerSymbol $Type) {
+        $targets = @($UnknownSymbols | Where-Object { $_ } | ForEach-Object { ([string]$_).ToUpper() } | Select-Object -Unique)
+        if ($targets.Count -eq 0) { return }
     }
+
     $h = Get-EarningsCalendarHealth -blackoutDays $BlackoutDays
-    $rec = [ordered]@{
-        ts               = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        et_date          = $etDate
-        type             = $Type
-        severity         = $Severity
-        global_block     = $GlobalBlock
-        dedupe_key       = $dedupe
-        last_success     = [string]$h.LastSuccess
-        last_status      = [string]$h.LastStatus
-        source           = [string]$h.Source
-        coverage_through = [string]$h.CoverageThrough
-        reasons          = @($Reasons)
-        unknown_symbols  = @($UnknownSymbols)
-        watch            = "data/alerts.jsonl field type=$Type (dedupe_key=$dedupe)"
-    }
-    try {
-        ($rec | ConvertTo-Json -Compress -Depth 6) | Add-Content -Path $path -Encoding utf8
-    } catch {
-        Write-Host ("  [EARNINGS][WARN] could not write alert file: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    foreach ($sym in $targets) {
+        if (Test-EarningsAlertAlreadyWritten $path $Type $etDate $sym) { continue }
+        $dedupe = if ($sym) { "{0}:{1}:{2}" -f $Type, $etDate, $sym } else { "{0}:{1}" -f $Type, $etDate }
+        $listed = if ($sym) { @($sym) } else { @($UnknownSymbols) }
+        $rec = [ordered]@{
+            ts               = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            et_date          = $etDate
+            type             = $Type
+            severity         = $Severity
+            global_block     = $GlobalBlock
+            dedupe_key       = $dedupe
+            last_success     = [string]$h.LastSuccess
+            last_status      = [string]$h.LastStatus
+            source           = [string]$h.Source
+            coverage_through = [string]$h.CoverageThrough
+            reasons          = @($Reasons)
+            unknown_symbols  = @($listed)
+            watch            = "data/alerts.jsonl field type=$Type (dedupe_key=$dedupe)"
+        }
+        try {
+            ($rec | ConvertTo-Json -Compress -Depth 6) | Add-Content -Path $path -Encoding utf8
+        } catch {
+            Write-Host ("  [EARNINGS][WARN] could not write alert file: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
     }
 }
 

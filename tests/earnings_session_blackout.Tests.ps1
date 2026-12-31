@@ -197,6 +197,29 @@ Describe 'Shadow pre-earnings exit decision' {
         $d.Reason | Should -Be 'not_last_close_ahead'
     }
 
+    It 'alerts each session-blackout and pre-exit symbol once per ET day' {
+        $et = Get-EarningsEasternDate
+        Write-EarningsAlertRecord -Type 'EARNINGS_SESSION_BLACKOUT' -Severity 'warning' -GlobalBlock $false `
+            -Reasons @('report due today or within session blackout') -UnknownSymbols @('PLTR') -BlackoutDays 2
+        Write-EarningsAlertRecord -Type 'EARNINGS_SESSION_BLACKOUT' -Severity 'warning' -GlobalBlock $false `
+            -Reasons @('report due today or within session blackout') -UnknownSymbols @('PLTR') -BlackoutDays 2
+        Write-EarningsAlertRecord -Type 'EARNINGS_SESSION_BLACKOUT' -Severity 'warning' -GlobalBlock $false `
+            -Reasons @('report due today or within session blackout') -UnknownSymbols @('NKE') -BlackoutDays 2
+        Write-EarningsAlertRecord -Type 'EARNINGS_PRE_EXIT_SHADOW' -Severity 'info' -GlobalBlock $false `
+            -Reasons @('would close before earnings') -UnknownSymbols @('BAC') -BlackoutDays 2
+        Write-EarningsAlertRecord -Type 'EARNINGS_PRE_EXIT_SHADOW' -Severity 'info' -GlobalBlock $false `
+            -Reasons @('would close before earnings') -UnknownSymbols @('BAC') -BlackoutDays 2
+        Write-EarningsAlertRecord -Type 'EARNINGS_PRE_EXIT_SHADOW' -Severity 'info' -GlobalBlock $false `
+            -Reasons @('would close before earnings') -UnknownSymbols @('UNH') -BlackoutDays 2
+        $rows = @(Get-Content $EarningsAlertsPath | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+        @($rows | Where-Object { $_.type -eq 'EARNINGS_SESSION_BLACKOUT' }).Count | Should -Be 2
+        @($rows | Where-Object { $_.dedupe_key -eq "EARNINGS_SESSION_BLACKOUT:${et}:PLTR" }).Count | Should -Be 1
+        @($rows | Where-Object { $_.dedupe_key -eq "EARNINGS_SESSION_BLACKOUT:${et}:NKE" }).Count | Should -Be 1
+        @($rows | Where-Object { $_.type -eq 'EARNINGS_PRE_EXIT_SHADOW' }).Count | Should -Be 2
+        @($rows | Where-Object { $_.dedupe_key -eq "EARNINGS_PRE_EXIT_SHADOW:${et}:BAC" }).Count | Should -Be 1
+        @($rows | Where-Object { $_.dedupe_key -eq "EARNINGS_PRE_EXIT_SHADOW:${et}:UNH" }).Count | Should -Be 1
+    }
+
     It 'writes a shadow record and does not mention orders' {
         $info = [pscustomobject]@{ Known = $true; Date = '2026-02-02'; Days = 3; Sessions = 1; Timing = 'unknown'; Source = 'test' }
         $d = Get-EarningsPreExitDecision -symbol 'BAC' -asOf ([datetime]'2026-01-30') -price 46.25 -stop 47.58 -atr 0.89 -side 'short' -info $info

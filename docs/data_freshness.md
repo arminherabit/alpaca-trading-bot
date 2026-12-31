@@ -52,7 +52,8 @@ What changed:
 - Unknown symbols: each name is logged once per ET day with its reason.
   Every cycle that still has unknowns prints one compact line
   `[EARNINGS] blocked (unknown date): ANT, COPR`. `EARNINGS_SYMBOL_UNKNOWN`
-  in `data/alerts.jsonl` stays deduped per ET day.
+  in `data/alerts.jsonl` is deduped per symbol per ET day, so a name that
+  becomes unknown later the same day still writes an alert.
 - Every cycle prints `[EARNINGS][STALE]` while the calendar is unhealthy.
   The same condition, and any held/watchlist/cached `unknown` symbol, is
   appended once per ET day to `data/alerts.jsonl` (`type`, `dedupe_key`,
