@@ -138,6 +138,8 @@
     "short_entry_mode": "shadow",
     "//leveraged_block_extra": "S010 extra 2x single-stock funds NVDL, TSLL, MUU (approved 2026-12-30, starts SHADOW). shadow = keep them on the list, log would_block_leveraged and which names would take their slots. live = block them like the existing S010 list (screener + watchlists + entry skip). Rollback: leveraged_block_extra_mode=shadow.",
     "leveraged_block_extra_mode": "shadow",
+    "//setups_first_mode": "SHADOW/TEST ONLY. shadow = each entry scan, check valid setups on every eligible screener name (not only the top 20), rank those setups, and log live pick vs setups-first vs simple-score vs random in data/setups_first_shadow.jsonl. Live watchlist order and entries stay unchanged. off = skip. live is not shipped. Evaluate with tools/eval_setups_first.ps1. Go: an order beats random by >= 0.10R with a 95% range above zero.",
+    "setups_first_mode": "shadow",
     "call_enabled": true,
     "call_min_conf": 90,
     "call_min_rs": 3.0,

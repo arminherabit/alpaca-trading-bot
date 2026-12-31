@@ -15,6 +15,7 @@
 # alpaca_screener (memory, blocklists), alpaca_earnings, alpaca_risk.
 
 $script:AggrSkipJournal = Join-Path $PSScriptRoot "data/journal_swing_skips.jsonl"
+$script:AggrSetupsFirstShadowPath = Join-Path $PSScriptRoot "data/setups_first_shadow.jsonl"
 $script:AggrOpusState   = Join-Path $PSScriptRoot "data/opus_options_state.json"
 $script:AggrQuoteCaveat = "FREE indicative options feed: quotes/greeks may be delayed or modeled; fills in live trading may differ"
 
@@ -1030,6 +1031,147 @@ function Get-AggrShadowNetExposure($state) {
     return [pscustomobject]@{ Long = [Math]::Round($long, 2); Short = [Math]::Round($short, 2); Net = [Math]::Round($long - $short, 2) }
 }
 
+function Get-AggrSetupsFirstMode($a) {
+    $raw = $null
+    if ($null -ne $a -and $null -ne $a.setups_first_mode) { $raw = [string]$a.setups_first_mode }
+    $m = if ($raw) { $raw.Trim().ToLower() } else { "shadow" }
+    if ($m -in @("off", "shadow")) { return $m }
+    return "shadow"
+}
+
+function Get-SimpleSetupScore($cand) {
+    # Drop the double-counted activity points (RVOL, gap, change, premarket).
+    if ($null -eq $cand) { return 0.0 }
+    $score = 0.0
+    if ($null -ne $cand.Score) { $score = [double]$cand.Score }
+    if ($cand.Points) {
+        foreach ($k in @("S021", "S022", "S024", "S028")) {
+            if ($cand.Points.$k) { $score -= [double]$cand.Points.$k }
+            elseif ($cand.Points[$k]) { $score -= [double]$cand.Points[$k] }
+        }
+    }
+    return [Math]::Round($score, 2)
+}
+
+function Select-SetupsFirstPick($validRows) {
+    $rows = @($validRows | Where-Object { $_ })
+    if ($rows.Count -eq 0) { return $null }
+    return @($rows | Sort-Object @{Expression="Tier";Ascending=$true}, @{Expression="Score";Descending=$true}, @{Expression="Sym";Ascending=$true})[0]
+}
+
+function Select-LiveOrderPick($watch, $validBySym) {
+    foreach ($sym in @($watch)) {
+        if ($sym -and $validBySym.ContainsKey($sym)) { return $validBySym[$sym] }
+    }
+    return $null
+}
+
+function Select-RandomSetupPick($validRows, [string]$seed) {
+    $rows = @($validRows | Where-Object { $_ } | Sort-Object Sym)
+    if ($rows.Count -eq 0) { return $null }
+    $h = 0
+    foreach ($ch in ([string]$seed).ToCharArray()) { $h = (($h * 33) + [int]$ch) -band 0x7fffffff }
+    return $rows[$h % $rows.Count]
+}
+
+function Write-AggrSetupsFirstShadow($rec) {
+    $path = $script:AggrSetupsFirstShadowPath
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path $dir)) {
+        try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { return }
+    }
+    try {
+        ($rec | ConvertTo-Json -Compress -Depth 8) | Add-Content -Path $path -Encoding utf8
+    } catch {
+        Write-Host ("  [AGGR][SETUPS-FIRST][SHADOW] could not write shadow file: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    }
+}
+
+# Shadow only. Checks valid setups on every eligible screener name, ranks those
+# setups, and logs the pick versus the live watchlist order. Does not change
+# $watch, scores, or orders.
+function Invoke-AggrSetupsFirstShadow($cfg, $state, $regime, $spyDaily, $watch) {
+    $a = Get-AggrCfg $cfg
+    $mode = Get-AggrSetupsFirstMode $a
+    if ($mode -eq "off") { return $null }
+    $etToday = (Get-EasternTime).ToString("yyyy-MM-dd")
+    $confFloor = if ($regime.Regime -eq "BULL") { [int]$a.conf_floor_bull } else { [int]$a.conf_floor_neutral }
+    $cands = @()
+    if (Get-Command Get-LastScreenerCandidates -ErrorAction SilentlyContinue) {
+        try { $cands = @(Get-LastScreenerCandidates) } catch { $cands = @() }
+    }
+    $bySym = @{}
+    foreach ($c in $cands) { if ($c -and $c.Symbol) { $bySym[[string]$c.Symbol] = $c } }
+    $eligible = [System.Collections.Generic.List[string]]::new()
+    foreach ($c in $cands) {
+        if ($c -and $c.Symbol -and -not $eligible.Contains([string]$c.Symbol)) { $eligible.Add([string]$c.Symbol) }
+    }
+    foreach ($sym in @($watch)) {
+        if ($sym -and -not $eligible.Contains($sym)) { $eligible.Add($sym) }
+    }
+
+    $valid = @()
+    $validBySym = @{}
+    foreach ($sym in $eligible) {
+        if ($INDEX_ANCHORS -contains $sym) { continue }
+        if ($LEVERAGED_BLOCKLIST -contains $sym) { continue }
+        $bars = $null
+        try { $bars = Get-DailyBars $cfg $sym } catch { $bars = $null }
+        if ($null -eq $bars -or @($bars).Count -lt 60) { continue }
+        $sig = $null
+        try { $sig = Get-SwingBestSignal $cfg $sym $bars ([string]$regime.Regime) $spyDaily } catch { $sig = $null }
+        if ($null -eq $sig) { continue }
+        if ([int]$sig.Confidence -lt $confFloor) { continue }
+        $cand = $bySym[$sym]
+        $row = [pscustomobject]@{
+            Sym = $sym
+            Tier = $(if ($cand -and $cand.Tier) { [int]$cand.Tier } else { 3 })
+            Score = $(if ($cand -and $null -ne $cand.Score) { [double]$cand.Score } else { 0.0 })
+            SimpleScore = (Get-SimpleSetupScore $cand)
+            Setup = [string]$sig.Strategy
+            Conf = [int]$sig.Confidence
+            Side = [string]$sig.Side
+        }
+        $valid += $row
+        $validBySym[$sym] = $row
+    }
+
+    $livePick = Select-LiveOrderPick $watch $validBySym
+    $setupsPick = Select-SetupsFirstPick $valid
+    $simplePick = $null
+    if (@($valid).Count -gt 0) {
+        $simplePick = @($valid | Sort-Object @{Expression="SimpleScore";Descending=$true}, @{Expression="Sym";Ascending=$true})[0]
+    }
+    $randPick = Select-RandomSetupPick $valid $etToday
+    $liveSym = if ($livePick) { $livePick.Sym } else { "" }
+    $setupSym = if ($setupsPick) { $setupsPick.Sym } else { "" }
+    Write-Host ("  [AGGR][SETUPS-FIRST][SHADOW] live={0} setups_first={1} simple={2} random={3} valid={4} -- live selection unchanged" -f `
+        $(if ($liveSym) { $liveSym } else { "-" }),
+        $(if ($setupSym) { $setupSym } else { "-" }),
+        $(if ($simplePick) { $simplePick.Sym } else { "-" }),
+        $(if ($randPick) { $randPick.Sym } else { "-" }),
+        @($valid).Count) -ForegroundColor DarkCyan
+
+    $rec = [ordered]@{
+        ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        et_date = $etToday
+        type = "SETUPS_FIRST_SHADOW"
+        mode = $mode
+        regime = [string]$regime.Regime
+        live_pick = $liveSym
+        setups_first_pick = $setupSym
+        simple_score_pick = $(if ($simplePick) { $simplePick.Sym } else { "" })
+        random_pick = $(if ($randPick) { $randPick.Sym } else { "" })
+        differed = ($liveSym -ne $setupSym)
+        valid = @($valid | ForEach-Object {
+            [ordered]@{ sym = $_.Sym; tier = $_.Tier; score = $_.Score; simple_score = $_.SimpleScore; setup = $_.Setup; conf = $_.Conf; side = $_.Side }
+        })
+        note = "shadow only: live watchlist order and entries unchanged"
+    }
+    Write-AggrSetupsFirstShadow $rec
+    return [pscustomobject]$rec
+}
+
 function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [double]$bp, $myPositions, $allPositions, $workingOrderSyms) {
     $a = Get-AggrCfg $cfg; $dry = Test-AggrDryRun $cfg
     $etToday = (Get-EasternTime).ToString("yyyy-MM-dd")
@@ -1056,6 +1198,8 @@ function Invoke-AggrEntries($cfg, $state, $regime, $spyDaily, [double]$equity, [
 
     $opusSyms = Get-AggrOpusUnderlyings $allPositions
     $watch = if (@($state.aggr_watchlist).Count -gt 0) { @($state.aggr_watchlist) } else { @($state.active_watchlist) }
+    try { $null = Invoke-AggrSetupsFirstShadow $cfg $state $regime $spyDaily $watch }
+    catch { Write-Host ("  [AGGR][SETUPS-FIRST][SHADOW] error: {0} -- live selection unchanged" -f $_.Exception.Message) -ForegroundColor Yellow }
     $confFloor = if ($regime.Regime -eq "BULL") { [int]$a.conf_floor_bull } else { [int]$a.conf_floor_neutral }
     $priorVix = $null
     if ($null -eq $a.vix_panic_enabled -or [bool]$a.vix_panic_enabled) {

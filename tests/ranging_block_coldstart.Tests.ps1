@@ -88,7 +88,7 @@ Describe 'RANGING-long block: live mode' {
         $b | Should -Not -BeNullOrEmpty
         $b.sym | Should -Be 'LNG'; $b.setup | Should -Be 'PULLBK'; $b.regime | Should -Be 'RANGING'; $b.instrument | Should -Be 'stock'
         $script:Out | Should -Match '\[AGGR\]\[RANGING-LONG\] blocked LNG PULLBK'
-        $script:Out | Should -Not -Match 'SHADOW'
+        $script:Out | Should -Not -Match '\[AGGR\]\[RANGING-LONG\]\[SHADOW\]'
         $script:Posted.Count | Should -Be 0
         Should -Invoke Invoke-AlpacaApi -ParameterFilter { $method -ne 'GET' } -Times 0 -Exactly
         @($l | Where-Object skip_reason -eq 'ENTERED').Count | Should -Be 0
