@@ -10,9 +10,10 @@ BeforeAll {
 
     $EarningsPath = Join-Path $TestDrive 'earnings_calendar.json'
     $EarningsOverridePath = Join-Path $TestDrive 'earnings_override.json'
+    $EarningsAlertsPath = Join-Path $TestDrive 'alerts.jsonl'
     $MemoryPath = Join-Path $TestDrive 'memory.json'
     $JournalPath = Join-Path $TestDrive 'journal.json'
-    $script:EarningsPersistYahoo = $false
+    $script:EarningsPersistYahoo = $true
     $script:Cfg = Get-Content (Join-Path $script:Root 'alpaca_config.json') -Raw | ConvertFrom-Json
 
     function script:WriteCal($obj) {
@@ -52,7 +53,12 @@ Describe 'Earnings fail-safe' {
     AfterEach {
         $script:EarningsNasdaqFetcher = $null
         $script:EarningsYahooFetcher = $null
+        $script:EarningsYahooQuoteFetcher = $null
+        $script:EarningsYahooCrumbFetcher = $null
         $script:YahooEarningsMemo = @{}
+        $script:YahooQuoteCrumb = $null
+        $script:YahooQuoteSession = $null
+        if (Test-Path $EarningsAlertsPath) { Remove-Item $EarningsAlertsPath -Force }
     }
 
     It 'treats a Nasdaq timeout as failure, not an empty day' {
@@ -82,13 +88,22 @@ Describe 'Earnings fail-safe' {
         Get-DaysToEarnings 'AAPL' | Should -BeNullOrEmpty
     }
 
-    It 'parses a Yahoo quote page date and treats a missing date as none' {
+    It 'parses a Yahoo quote page date and treats a missing ETF date as none' {
         $bac = ConvertFrom-YahooQuoteHtml (Get-Content (Join-Path $script:Root 'tests/fixtures/yahoo_bac_earnings.html') -Raw) 'BAC'
         $bac.Ok | Should -BeTrue
         $bac.Date | Should -Be '2027-01-15'
         $gld = ConvertFrom-YahooQuoteHtml (Get-Content (Join-Path $script:Root 'tests/fixtures/yahoo_gld_earnings.html') -Raw) 'GLD'
         $gld.Ok | Should -BeTrue
         $gld.None | Should -BeTrue
+        $gld.Unknown | Should -BeFalse
+    }
+
+    It 'treats an unparsed stock quote page as unknown, not none' {
+        $msft = ConvertFrom-YahooQuoteHtml (Get-Content (Join-Path $script:Root 'tests/fixtures/yahoo_msft_unparsed.html') -Raw) 'MSFT'
+        $msft.Ok | Should -BeFalse
+        $msft.None | Should -BeFalse
+        $msft.Unknown | Should -BeTrue
+        Test-EarningsLookupUsable $msft | Should -BeFalse
     }
 
     It 'falls back to Yahoo when Nasdaq fails and records coverage' {
@@ -132,6 +147,199 @@ Describe 'Earnings fail-safe' {
         $script:EarningsYahooFetcher = { param($sym) [pscustomobject]@{ Ok = $false; Date = $null; None = $false; Error = 'timeout' } }
         Test-EarningsBlackout 'ZZZZ' 2 | Should -BeTrue
         Test-EarningsBlackout 'GLD' 2 | Should -BeFalse
+    }
+
+    It 'blocks only the unparsed stock, not the whole book, when the calendar is healthy' {
+        $today = (Get-Date).Date
+        WriteCal @{
+            last_success     = (Get-Date).ToString('o')
+            last_refreshed   = (Get-Date).ToString('o')
+            last_status      = 'fallback_ok'
+            source           = 'yahoo'
+            coverage_from    = $today.ToString('yyyy-MM-dd')
+            coverage_through = $today.AddDays(13).ToString('yyyy-MM-dd')
+            coverage_mode    = 'yahoo_symbols'
+            events           = @()
+            symbols          = @{
+                GLD  = @{ next_earnings_date = $null; status = 'none'; source = 'yahoo' }
+                AAPL = @{ next_earnings_date = $today.AddDays(20).ToString('yyyy-MM-dd'); status = 'dated'; source = 'yahoo' }
+            }
+        }
+        $script:EarningsYahooFetcher = {
+            param($sym)
+            if ($sym -eq 'MSFT') {
+                return [pscustomobject]@{ Ok = $false; Date = $null; None = $false; Unknown = $true; Error = 'no earnings date parsed' }
+            }
+            return [pscustomobject]@{ Ok = $true; Date = $today.AddDays(20).ToString('yyyy-MM-dd'); None = $false; Unknown = $false; Error = $null }
+        }
+        (Get-EarningsCalendarHealth -blackoutDays 2).Healthy | Should -BeTrue
+        Test-EarningsBlackout 'MSFT' 2 | Should -BeTrue
+        Test-EarningsBlackout 'AAPL' 2 | Should -BeFalse
+        Test-EarningsBlackout 'GLD' 2 | Should -BeFalse
+        $cal = Load-EarningsCalendar
+        $cal.symbols.MSFT.status | Should -Be 'unknown'
+    }
+
+    It 'does not trust a legacy stock none cache as clear' {
+        $today = (Get-Date).Date
+        WriteCal @{
+            last_success     = (Get-Date).ToString('o')
+            last_refreshed   = (Get-Date).ToString('o')
+            last_status      = 'fallback_ok'
+            source           = 'yahoo'
+            coverage_from    = $today.ToString('yyyy-MM-dd')
+            coverage_through = $today.AddDays(13).ToString('yyyy-MM-dd')
+            coverage_mode    = 'yahoo_symbols'
+            events           = @()
+            symbols          = @{
+                MSFT = @{ next_earnings_date = $null; status = 'none'; source = 'yahoo' }
+                GLD  = @{ next_earnings_date = $null; status = 'none'; source = 'yahoo' }
+            }
+        }
+        $script:EarningsYahooFetcher = { param($sym) [pscustomobject]@{ Ok = $false; Date = $null; None = $false; Unknown = $true; Error = 'still missing' } }
+        Test-EarningsBlackout 'MSFT' 2 | Should -BeTrue
+        Test-EarningsBlackout 'GLD' 2 | Should -BeFalse
+    }
+
+    It 'parses Yahoo v7 quotes with earningsTimestampStart, not earningsTimestamp' {
+        $payload = Get-Content (Join-Path $script:Root 'tests/fixtures/yahoo_v7_quotes.json') -Raw | ConvertFrom-Json
+        $map = ConvertFrom-YahooQuoteV7Payload $payload @('MSFT','AAPL','BAC','GLD','SOXX','ANT')
+        $map['MSFT'].Date | Should -Be '2027-01-27'
+        $map['MSFT'].Date | Should -Not -Be '2026-10-28'
+        $map['AAPL'].Date | Should -Be '2027-01-28'
+        $map['BAC'].Date | Should -Be '2027-01-15'
+        $map['GLD'].None | Should -BeTrue
+        $map['SOXX'].None | Should -BeTrue
+        $map['ANT'].Unknown | Should -BeTrue
+        $map['ANT'].None | Should -BeFalse
+        Test-EarningsLookupUsable $map['ANT'] | Should -BeFalse
+        Test-EarningsLookupUsable $map['GLD'] | Should -BeTrue
+    }
+
+    It 'uses the v7 quote source before HTML and records ETF none' {
+        StaleCal
+        $script:EarningsNasdaqFetcher = { param($d) $null }
+        $payload = Get-Content (Join-Path $script:Root 'tests/fixtures/yahoo_v7_quotes.json') -Raw | ConvertFrom-Json
+        $script:EarningsYahooQuoteFetcher = { param($syms) $payload }
+        $script:EarningsYahooFetcher = {
+            param($sym)
+            if ($sym -in @('GLD','SOXX','IWM','XLK','XLF','XLE','TLT','SPY','QQQ')) {
+                return [pscustomobject]@{ Ok = $true; Date = $null; None = $true; Unknown = $false; Error = $null }
+            }
+            return [pscustomobject]@{ Ok = $true; Date = (Get-Date).Date.AddDays(20).ToString('yyyy-MM-dd'); None = $false; Unknown = $false; Error = $null }
+        }
+        $cfg = [pscustomobject]@{ earnings_blackout_days = 2 }
+        $null = Refresh-EarningsCalendar $cfg -Force
+        $cal = Load-EarningsCalendar
+        $cal.source | Should -Be 'yahoo'
+        $cal.last_status | Should -Be 'fallback_ok'
+        $cal.symbols.MSFT.next_earnings_date | Should -Be '2027-01-27'
+        $cal.symbols.MSFT.source | Should -Be 'yahoo_v7'
+        $cal.symbols.GLD.status | Should -Be 'none'
+        (Get-EarningsCalendarHealth -blackoutDays 2).Healthy | Should -BeTrue
+    }
+
+    It 'does not count unparsed pages toward Yahoo fallback coverage' {
+        StaleCal
+        $script:EarningsNasdaqFetcher = { param($d) $null }
+        $script:EarningsYahooFetcher = {
+            param($sym)
+            return [pscustomobject]@{ Ok = $false; Date = $null; None = $false; Unknown = $true; Error = 'no earnings date parsed' }
+        }
+        $cfg = [pscustomobject]@{ earnings_blackout_days = 2 }
+        $null = Refresh-EarningsCalendar $cfg -Force
+        $cal = Load-EarningsCalendar
+        $cal.last_status | Should -Be 'failed'
+        (Get-EarningsCalendarHealth -blackoutDays 2).Healthy | Should -BeFalse
+        Test-EarningsBlackout 'AAPL' 2 | Should -BeTrue
+        Test-EarningsBlackout 'GLD' 2 | Should -BeTrue
+    }
+
+    It 'globally blocks when Nasdaq and both Yahoo paths fail' {
+        StaleCal
+        $script:EarningsNasdaqFetcher = { param($d) $null }
+        $script:EarningsYahooQuoteFetcher = { param($syms) $null }
+        $script:EarningsYahooFetcher = { param($sym) [pscustomobject]@{ Ok = $false; Date = $null; None = $false; Unknown = $true; Error = 'timeout' } }
+        $cfg = [pscustomobject]@{ earnings_blackout_days = 2 }
+        $null = Refresh-EarningsCalendar $cfg -Force
+        (Get-EarningsCalendarHealth -blackoutDays 2).Healthy | Should -BeFalse
+        Test-EarningsBlackout 'AAPL' 2 | Should -BeTrue
+        Test-EarningsBlackout 'GLD' 2 | Should -BeTrue
+    }
+
+    It 'treats a cache from yesterday as due even if younger than 24h' {
+        $yesterday = (Get-Date).AddHours(-18)
+        $cal = [pscustomobject]@{
+            last_success   = $yesterday.ToString('o')
+            last_refreshed = $yesterday.ToString('o')
+            last_attempted = $yesterday.ToString('o')
+            symbols        = [pscustomobject]@{}
+        }
+        # Force ET-date comparison: if the local clock is still the same ET day
+        # 18h ago, skip this assertion by constructing a stamp on the prior ET date.
+        $etNow = Get-EarningsEasternNow
+        $priorEt = $etNow.Date.AddDays(-1).AddHours(15)
+        try { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById('Eastern Standard Time') }
+        catch { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById('America/New_York') }
+        $priorUtc = [System.TimeZoneInfo]::ConvertTimeToUtc([datetime]::SpecifyKind($priorEt, 'Unspecified'), $tz)
+        $cal.last_success = $priorUtc.ToString('o')
+        $cal.last_refreshed = $cal.last_success
+        Test-EarningsRefreshDue $cal | Should -BeTrue
+    }
+
+    It 'does not back off today because yesterday failed' {
+        StaleCal
+        $etNow = Get-EarningsEasternNow
+        $priorEt = $etNow.Date.AddDays(-1).AddHours(15)
+        try { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById('Eastern Standard Time') }
+        catch { $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById('America/New_York') }
+        $priorUtc = [System.TimeZoneInfo]::ConvertTimeToUtc([datetime]::SpecifyKind($priorEt, 'Unspecified'), $tz)
+        $cal = Load-EarningsCalendar
+        $cal.last_attempted = $priorUtc.ToString('o')
+        $cal.last_success = '2026-12-15T07:08:00-08:00'
+        Save-EarningsCalendar $cal
+        Test-EarningsAttemptBackoff (Load-EarningsCalendar) 2 | Should -BeFalse
+        Test-EarningsRefreshDue (Load-EarningsCalendar) | Should -BeTrue
+    }
+
+    It 'writes a stale alert once per ET day' {
+        StaleCal
+        Write-EarningsFreshnessAlert -blackoutDays 2
+        Write-EarningsFreshnessAlert -blackoutDays 2
+        $lines = @(Get-Content $EarningsAlertsPath | Where-Object { $_ })
+        $lines.Count | Should -Be 1
+        $row = $lines[0] | ConvertFrom-Json
+        $row.type | Should -Be 'EARNINGS_DATA_STALE'
+        $row.global_block | Should -BeTrue
+        $row.dedupe_key | Should -Match '^EARNINGS_DATA_STALE:'
+    }
+
+    It 'writes an unknown-symbol alert once per ET day for held/watchlist names' {
+        $today = (Get-Date).Date
+        WriteCal @{
+            last_success     = (Get-Date).ToString('o')
+            last_refreshed   = (Get-Date).ToString('o')
+            last_status      = 'fallback_ok'
+            source           = 'yahoo'
+            coverage_from    = $today.ToString('yyyy-MM-dd')
+            coverage_through = $today.AddDays(13).ToString('yyyy-MM-dd')
+            coverage_mode    = 'yahoo_symbols'
+            events           = @()
+            symbols          = @{
+                ANT  = @{ next_earnings_date = $null; status = 'unknown'; source = 'yahoo' }
+                GLD  = @{ next_earnings_date = $null; status = 'none'; source = 'yahoo' }
+                AAPL = @{ next_earnings_date = $today.AddDays(20).ToString('yyyy-MM-dd'); status = 'dated'; source = 'yahoo' }
+            }
+        }
+        Write-EarningsFreshnessAlert -blackoutDays 2 -Symbols @('ANT','GLD','AAPL')
+        Write-EarningsFreshnessAlert -blackoutDays 2 -Symbols @('ANT','GLD','AAPL')
+        $lines = @(Get-Content $EarningsAlertsPath | Where-Object { $_ })
+        $lines.Count | Should -Be 1
+        $row = $lines[0] | ConvertFrom-Json
+        $row.type | Should -Be 'EARNINGS_SYMBOL_UNKNOWN'
+        $row.global_block | Should -BeFalse
+        @($row.unknown_symbols) | Should -Contain 'ANT'
+        @($row.unknown_symbols) | Should -Not -Contain 'GLD'
     }
 }
 

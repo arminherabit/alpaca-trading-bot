@@ -14,13 +14,24 @@ What changed:
 - Every Nasdaq failure is logged. A failed day is `$null`; an empty day is `@()`.
 - The cache records `last_success`, `coverage_from`, `coverage_through`,
   `last_status`, and `source`.
-- If Nasdaq fails, Yahoo Finance quote pages supply next-earnings dates for the
-  liquid universe (no API key). Dates beyond the existing 14-day events window
+- If Nasdaq fails, Yahoo Finance supplies next-earnings dates: first the
+  structured v7 quote API (`earningsTimestampStart`, `quoteType`), then the
+  quote-page HTML scrape. Dates beyond the existing 14-day events window
   are stored per symbol and used only by the stock-entry blackout.
+- A loaded stock page/API with no date is **not** cached as `none`. After one
+  retry the symbol is `unknown` and only that symbol is blocked from new
+  entries. `none` is reserved for known ETFs/funds or Yahoo `quoteType`
+  ETF/fund. A genuinely dateless small-cap such as ANT is `unknown`
+  (conservative, per-symbol).
 - Fail-safe: a stale calendar, or an unknown date that the coverage cannot
   clear, blocks **new** entries (`EARNINGS_DATA_STALE` / `EARNINGS`). Open
-  positions are managed as before.
+  positions are managed as before. Global block still applies when the
+  calendar is unhealthy.
+- Refresh runs on the first cycle after the open if the cache is not fresh
+  for today (ET), not only with the 10:00 ET screener.
 - Every cycle prints `[EARNINGS][STALE]` while the calendar is unhealthy.
+  The same condition, and any held/watchlist `unknown` symbol, is appended
+  once per ET day to `data/alerts.jsonl` (`type`, `dedupe_key`, `global_block`).
 
 The long-call earnings horizon is unchanged: `Get-DaysToEarnings` still reads
 only the 14-day events list, and an unknown date still blocks a call.

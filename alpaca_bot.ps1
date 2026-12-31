@@ -1009,6 +1009,16 @@ function Run-Scan($cfg, $state) {
             $cfg.no_trade_before, $cfg.no_trade_after, $cfg.midday_pause_start, $cfg.midday_pause_end) -ForegroundColor Yellow
     }
 
+    # First cycle after the open: refresh earnings if the cache is not fresh
+    # for today. The 10:00 ET screener still refreshes as before; this closes
+    # the ~30 min stale window after the open. Refresh-EarningsCalendar keeps
+    # the 24h / today-fresh skip and the same-day 4h failure backoff.
+    if ($cfg.earnings_enabled) {
+        try { Refresh-EarningsCalendar $cfg | Out-Null } catch {
+            Write-Host ("  [EARNINGS][WARN] open refresh failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+
     # ── Backward-compat: ensure new state fields exist on old state.json ───
     foreach ($f in @("equity_at_open","equity_at_open_date")) {
         if (-not (Get-Member -InputObject $state -Name $f -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
@@ -1188,6 +1198,19 @@ function Run-Scan($cfg, $state) {
     # Journal reconcile needs ALL our held stocks (legacy + AGSW) so AGSW open
     # rows are not orphaned when legacy management skips them.
     $heldForJournal = @($myAllPositions | Where-Object { $_ -and $_.asset_class -ne "us_option" } | ForEach-Object { $_.symbol })
+    if ($cfg.earnings_enabled) {
+        $alertSyms = @()
+        $alertSyms += @($watchlist)
+        if (Get-Member -InputObject $state -Name "aggr_watchlist" -MemberType NoteProperty -ErrorAction SilentlyContinue) {
+            $alertSyms += @($state.aggr_watchlist)
+        }
+        $alertSyms += @($heldForJournal)
+        $alertSyms += @($cfg.watchlist)
+        $boAlert = if ($cfg.earnings_blackout_days) { [int]$cfg.earnings_blackout_days } else { 2 }
+        try { Write-EarningsFreshnessAlert -blackoutDays $boAlert -Symbols $alertSyms } catch {
+            Write-Host ("  [EARNINGS][STALE] alert write failed: {0}" -f $_.Exception.Message) -ForegroundColor Red
+        }
+    }
     # Entries that ended (canceled/expired) after a PARTIAL fill: record the qty that
     # actually filled on the still-open journal row (held symbols are never orphaned).
     foreach ($pf in @($script:MyPartialFillEntries)) {

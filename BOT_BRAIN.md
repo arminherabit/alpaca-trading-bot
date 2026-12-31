@@ -379,7 +379,12 @@ tally + keyword bull/bear lexicon → lean. Feeds candidate pool and scoring;
 does not gate direction.
 
 ### Earnings (`alpaca_earnings.ps1`)
-Nasdaq public calendar, 14 days forward, 24h cache TTL, 4h failure back-off.
+Nasdaq public calendar, 14 days forward. Refresh runs on the first cycle after
+the open if the cache is not fresh for today (ET), and again with the 10:00 ET
+screener. 24h / today-fresh skip, same-day 4h failure back-off. If Nasdaq
+fails, Yahoo v7 quote (`earningsTimestampStart`) then HTML. A stock with no
+parsed date is `unknown` (per-symbol new-entry block). Unhealthy calendar
+still blocks new entries globally. Monitor `data/alerts.jsonl`.
 
 ```
 days_to_earnings <= 2           -> HARD REJECT (gap risk through stops)
@@ -493,7 +498,8 @@ pre-close cutoff).
 |------|---------|
 | `alpaca_state.json` | Daily counters, watchlist, recorded_exits dedup, equity baseline |
 | `alpaca_ticker_memory.json` | Long-term learning: per-ticker + per-strategy + hour/regime rollups |
-| `earnings_calendar.json` | Nasdaq cache (24h TTL) |
+| `earnings_calendar.json` | Earnings cache (fresh-for-today / 24h TTL) |
+| `data/alerts.jsonl` | Machine-readable earnings alerts (`EARNINGS_DATA_STALE`, `EARNINGS_SYMBOL_UNKNOWN`) |
 | `pending_approval.json` | Only with `require_approval: true` (off) |
 | `alpaca_dashboard.html` | Regenerated each scan, uploaded as Actions artifact |
 

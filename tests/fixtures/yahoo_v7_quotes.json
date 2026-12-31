@@ -1,0 +1,40 @@
+{
+  "quoteResponse": {
+    "result": [
+      {
+        "symbol": "MSFT",
+        "quoteType": "EQUITY",
+        "earningsTimestamp": 1793217600,
+        "earningsTimestampStart": 1801083600,
+        "earningsTimestampEnd": 1801083600
+      },
+      {
+        "symbol": "AAPL",
+        "quoteType": "EQUITY",
+        "earningsTimestamp": 1793653200,
+        "earningsTimestampStart": 1801170000,
+        "earningsTimestampEnd": 1801170000
+      },
+      {
+        "symbol": "BAC",
+        "quoteType": "EQUITY",
+        "earningsTimestamp": 1800019800,
+        "earningsTimestampStart": 1800019800,
+        "earningsTimestampEnd": 1800019800
+      },
+      {
+        "symbol": "GLD",
+        "quoteType": "ETF"
+      },
+      {
+        "symbol": "SOXX",
+        "quoteType": "ETF"
+      },
+      {
+        "symbol": "ANT",
+        "quoteType": "EQUITY"
+      }
+    ],
+    "error": null
+  }
+}
