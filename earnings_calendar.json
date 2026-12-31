@@ -1,8 +1,8 @@
 {
-  "last_refreshed": "2026-12-31T07:02:14.4732081-08:00",
+  "last_refreshed": "2026-12-31T08:23:06.3903711-08:00",
   "events": [],
-  "last_attempted": "2026-12-31T07:01:47.8500594-08:00",
-  "last_success": "2026-12-31T07:02:14.4732081-08:00",
+  "last_attempted": "2026-12-31T08:22:58.1318687-08:00",
+  "last_success": "2026-12-31T08:23:06.3903711-08:00",
   "last_status": "fallback_ok",
   "source": "yahoo",
   "coverage_from": "2026-12-31",
@@ -12,536 +12,536 @@
     "AAPL": {
       "next_earnings_date": "2027-01-28",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:48.2069798-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:58.9380286-08:00"
     },
     "MSFT": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:48.677839-08:00"
+      "next_earnings_date": "2027-01-27",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:58.9840277-08:00"
     },
     "NVDA": {
       "next_earnings_date": "2027-02-24",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:49.1642456-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.0256601-08:00"
     },
     "AMZN": {
       "next_earnings_date": "2027-02-04",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:49.7520609-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.0671872-08:00"
     },
     "META": {
       "next_earnings_date": "2027-01-27",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:50.2208451-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.1089472-08:00"
     },
     "GOOGL": {
       "next_earnings_date": "2027-02-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:50.7208822-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.1508172-08:00"
     },
     "TSLA": {
       "next_earnings_date": "2027-01-27",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:51.1497247-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.1925063-08:00"
     },
     "AMD": {
       "next_earnings_date": "2027-02-02",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:51.6412922-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.2342338-08:00"
     },
     "AVGO": {
       "next_earnings_date": "2027-03-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:52.0270122-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.2757778-08:00"
     },
     "QCOM": {
       "next_earnings_date": "2027-02-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:52.4807381-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.3172989-08:00"
     },
     "MU": {
       "next_earnings_date": "2027-03-24",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:52.9179154-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.3589275-08:00"
     },
     "AMAT": {
       "next_earnings_date": "2027-02-11",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:53.3792422-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.4004406-08:00"
     },
     "MRVL": {
       "next_earnings_date": "2027-03-04",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:53.7980462-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.4421484-08:00"
     },
     "SMCI": {
       "next_earnings_date": "2027-02-02",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:54.2299364-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.4838928-08:00"
     },
     "ARM": {
       "next_earnings_date": "2027-02-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:54.6486866-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.5256655-08:00"
     },
     "LRCX": {
       "next_earnings_date": "2027-01-27",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:55.1104969-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.5676604-08:00"
     },
     "KLAC": {
       "next_earnings_date": "2027-01-28",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:55.5926171-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.6093683-08:00"
     },
     "PLTR": {
       "next_earnings_date": "2027-02-01",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:55.9521635-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.6509501-08:00"
     },
     "SNOW": {
       "next_earnings_date": "2027-02-24",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:56.3756826-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.6925436-08:00"
     },
     "CRWD": {
       "next_earnings_date": "2027-03-02",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:56.872093-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.7341827-08:00"
     },
     "PANW": {
       "next_earnings_date": "2027-02-16",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:57.2449566-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.7758634-08:00"
     },
     "NET": {
       "next_earnings_date": "2027-02-09",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:57.6813443-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.8174517-08:00"
     },
     "DDOG": {
       "next_earnings_date": "2027-02-11",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:58.1063119-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.8591683-08:00"
     },
     "ZS": {
       "next_earnings_date": "2027-02-25",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:58.5626996-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.9011064-08:00"
     },
     "JPM": {
       "next_earnings_date": "2027-01-14",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:58.9286729-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.9428622-08:00"
     },
     "BAC": {
       "next_earnings_date": "2027-01-15",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:01:59.3869596-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:22:59.9847731-08:00"
     },
     "GS": {
       "next_earnings_date": "2027-01-19",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:00.0051922-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.0265418-08:00"
     },
     "MS": {
       "next_earnings_date": "2027-01-14",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:00.4729243-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.0679808-08:00"
     },
     "C": {
       "next_earnings_date": "2027-01-14",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:00.9001744-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.1096879-08:00"
     },
     "V": {
       "next_earnings_date": "2027-01-26",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:01.4142173-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.1514727-08:00"
     },
     "MA": {
       "next_earnings_date": "2027-01-28",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:01.8255028-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.1933526-08:00"
     },
     "BX": {
       "next_earnings_date": "2027-01-28",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:02.2793158-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.2349856-08:00"
     },
     "XOM": {
       "next_earnings_date": "2027-01-29",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:02.7496357-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.2765803-08:00"
     },
     "CVX": {
       "next_earnings_date": "2027-01-29",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:03.1395848-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.3180561-08:00"
     },
     "OXY": {
       "next_earnings_date": "2027-02-17",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:03.5584065-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.3595747-08:00"
     },
     "SLB": {
       "next_earnings_date": "2027-01-22",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:03.9470054-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.4012067-08:00"
     },
     "MPC": {
       "next_earnings_date": "2027-02-02",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:04.3900265-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.4426-08:00"
     },
     "UNH": {
       "next_earnings_date": "2027-01-15",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:04.9003904-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.4841219-08:00"
     },
     "LLY": {
       "next_earnings_date": "2027-02-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:05.3301582-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.5255078-08:00"
     },
     "PFE": {
       "next_earnings_date": "2027-02-02",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:05.8053147-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.5669443-08:00"
     },
     "MRNA": {
       "next_earnings_date": "2027-02-12",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:06.311968-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.6082719-08:00"
     },
     "ABBV": {
       "next_earnings_date": "2027-02-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:06.8736836-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.6496243-08:00"
     },
     "ISRG": {
       "next_earnings_date": "2027-01-21",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:07.2776199-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.6910055-08:00"
     },
     "HD": {
       "next_earnings_date": "2027-02-23",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:07.9042383-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.7323649-08:00"
     },
     "NKE": {
       "next_earnings_date": "2027-03-30",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:08.3747975-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.7737416-08:00"
     },
     "SBUX": {
       "next_earnings_date": "2027-01-27",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:08.8659383-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.815234-08:00"
     },
     "COST": {
       "next_earnings_date": "2027-03-04",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:09.3007004-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.8566428-08:00"
     },
     "TGT": {
       "next_earnings_date": "2027-03-03",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:09.7145279-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.8981504-08:00"
     },
     "CMG": {
       "next_earnings_date": "2027-02-02",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:10.0992708-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.9394916-08:00"
     },
     "IWM": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:10.519438-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:00.9808074-08:00"
     },
     "XLK": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:11.0626133-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.0220554-08:00"
     },
     "XLF": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:11.5351099-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.0632926-08:00"
     },
     "XLE": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:11.9391723-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.1044659-08:00"
     },
     "SOXX": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:12.5814438-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.1456173-08:00"
     },
     "GLD": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:13.0242886-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.1867922-08:00"
     },
     "TLT": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:13.471223-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.2281501-08:00"
     },
     "SPY": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:13.9373687-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.2698244-08:00"
     },
     "QQQ": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:14.3476573-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.311317-08:00"
     },
     "AMOD": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:21.5697714-08:00"
-    },
-    "ANT": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:23.1772811-08:00"
+      "next_earnings_date": "2024-11-18",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:01.3525018-08:00"
     },
     "ANTD": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:24.1539379-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:02.7272614-08:00"
     },
     "APVO": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:24.8327649-08:00"
+      "next_earnings_date": "2025-08-06",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:02.7685623-08:00"
     },
     "BB": {
       "next_earnings_date": "2027-04-08",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:27.4191432-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:02.810241-08:00"
     },
     "COPR": {
       "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:30.1380712-08:00"
+      "status": "unknown",
+      "source": "yahoo_html",
+      "fetched_at": "2026-12-31T08:23:03.7841887-08:00"
     },
     "CRML": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:31.5347661-08:00"
+      "next_earnings_date": "2025-03-19",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:03.785523-08:00"
     },
     "DFLI": {
       "next_earnings_date": "2027-03-15",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:34.0777547-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:03.826753-08:00"
     },
     "FCX": {
       "next_earnings_date": "2027-01-21",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:34.927648-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:03.8679446-08:00"
     },
     "FITB": {
       "next_earnings_date": "2027-01-19",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:35.996484-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:03.9091396-08:00"
     },
     "GEL": {
       "next_earnings_date": "2027-02-11",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:36.9690169-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:03.9506357-08:00"
     },
     "HCAI": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:39.3908851-08:00"
+      "next_earnings_date": "2025-05-15",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:03.9918712-08:00"
     },
     "IBIT": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:40.8979656-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:04.0332019-08:00"
     },
     "INAB": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:41.7115271-08:00"
+      "next_earnings_date": "2025-08-07",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:04.0745751-08:00"
     },
     "IONQ": {
       "next_earnings_date": "2027-02-24",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:42.5918163-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:04.1158265-08:00"
     },
     "IREN": {
       "next_earnings_date": "2027-02-04",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:43.6203835-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:04.156983-08:00"
     },
     "MSTX": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:51.9492226-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:04.1983901-08:00"
     },
     "NAMI": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:53.5813903-08:00"
+      "next_earnings_date": "2025-06-24",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:04.2397498-08:00"
     },
     "OLOX": {
       "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:56.1325507-08:00"
+      "status": "unknown",
+      "source": "yahoo_html",
+      "fetched_at": "2026-12-31T08:23:05.1293064-08:00"
     },
     "PTIV": {
       "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:02:59.6448798-08:00"
+      "status": "unknown",
+      "source": "yahoo_html",
+      "fetched_at": "2026-12-31T08:23:05.9303868-08:00"
     },
     "SLXN": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:01.8265447-08:00"
+      "next_earnings_date": "2025-08-07",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:05.932972-08:00"
     },
     "SNDK": {
       "next_earnings_date": "2027-02-10",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:03.5918378-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:05.9739682-08:00"
     },
     "SOXL": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:05.1017504-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.0154001-08:00"
     },
     "SOXS": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:06.0016919-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.056587-08:00"
     },
     "SPDN": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:07.4325244-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.0978165-08:00"
     },
     "TONX": {
       "next_earnings_date": "2027-03-30",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:09.2138481-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.139016-08:00"
     },
     "TQQQ": {
       "next_earnings_date": null,
       "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:10.1615988-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.1802036-08:00"
     },
     "USAR": {
       "next_earnings_date": "2027-03-29",
       "status": "dated",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:12.2421894-08:00"
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.221458-08:00"
     },
     "VEEA": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:13.836281-08:00"
+      "next_earnings_date": "2025-09-08",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.2627599-08:00"
     },
     "VIVK": {
-      "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:14.7383958-08:00"
+      "next_earnings_date": "2025-08-14",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.3039507-08:00"
     },
     "WNW": {
+      "next_earnings_date": "2025-05-14",
+      "status": "dated",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:06.3451254-08:00"
+    },
+    "ANT": {
       "next_earnings_date": null,
-      "status": "none",
-      "source": "yahoo",
-      "fetched_at": "2026-12-31T07:03:15.6584108-08:00"
+      "status": "unknown",
+      "source": "yahoo_v7",
+      "fetched_at": "2026-12-31T08:23:32.4332599-08:00"
     }
   }
 }
