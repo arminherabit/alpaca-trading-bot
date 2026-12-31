@@ -31,22 +31,34 @@
 #     symbols: { SYM: { next_earnings_date, status, source } } }
 #
 # Per-symbol status:
-#   dated   -- next (or last listed) earnings date is known
-#   none    -- confirmed ETF/fund with no earnings, OR a structured source
-#              explicitly returned no earnings for a fund
-#   unknown -- stock page/API loaded but no usable date after retry.
-#              NEW entries in that symbol are blocked. A genuinely dateless
-#              small-cap (ANT on 2026-12-31 showed '--') is treated as
-#              unknown: conservative, per-symbol, not a global halt.
+#   dated         -- next earnings date is today or in the future
+#   just_reported -- the only known date is 1..7 calendar days in the past
+#                    (Yahoo has not posted the next date yet). NEW entries
+#                    are allowed: the print already happened. Logged once
+#                    per ET day so the grace is visible, not silent.
+#   none          -- confirmed ETF/fund with no earnings, OR a structured source
+#                    explicitly returned no earnings for a fund
+#   unknown       -- stock page/API loaded but no usable date after retry,
+#                    OR the only known date is more than 7 days in the past.
+#                    NEW entries in that symbol are blocked. A genuinely
+#                    dateless small-cap (ANT on 2026-12-31 showed '--') is
+#                    treated as unknown: conservative, per-symbol, not a
+#                    global halt. A stale past date (AMOD 2024-11-18, etc.)
+#                    is unknown, not 'clear'.
 #
 # Get-DaysToEarnings still reads the 14-day events list only, so the long-call
 # earnings horizon is unchanged. Per-symbol Yahoo dates beyond that window are
 # used only by the stock-entry blackout fail-safe.
 #
 # Monitor: data/alerts.jsonl (one JSON object per line). Watch for
-#   type=EARNINGS_DATA_STALE     -- calendar unhealthy, NEW entries blocked globally
-#   type=EARNINGS_SYMBOL_UNKNOWN -- held/watchlist name has no usable date
+#   type=EARNINGS_DATA_STALE         -- calendar unhealthy, NEW entries blocked globally
+#   type=EARNINGS_SYMBOL_UNKNOWN     -- held/watchlist name has no usable date
+#   type=EARNINGS_SOURCE_DEGRADED    -- Nasdaq down for the ET day, Yahoo in use
 # Deduped per ET day via dedupe_key.
+#
+# Past-date rule: a next date must be today or later to count as dated.
+# A date 1..7 days in the past is just_reported (Yahoo lag after a print).
+# Older than 7 days with no next date is unknown and blocks that symbol.
 
 $EarningsPath         = Join-Path $PSScriptRoot "earnings_calendar.json"
 $EarningsOverridePath = Join-Path $PSScriptRoot "data/earnings_override.json"
@@ -83,6 +95,12 @@ $script:YahooEarningsMemo = @{}
 $script:YahooQuoteSession = $null
 $script:YahooQuoteCrumb   = $null
 $script:YahooQuoteBatchMemo = @{}
+$script:EarningsNasdaqLastError = $null
+$script:EarningsQuietHtml = $false
+
+# Days after a print during which a past-only Yahoo date is treated as
+# just-reported rather than unknown. Beyond this, the next date is unknown.
+$EarningsPastDateGraceDays = 7
 
 # ── Time helpers ──────────────────────────────────────────────────────────────
 
@@ -164,29 +182,77 @@ function New-EarningsLookupResult {
         [string]$Date = $null,
         [bool]$None = $false,
         [bool]$Unknown = $false,
+        [bool]$JustReported = $false,
         [string]$Error = $null,
         [string]$Source = "",
         [string]$QuoteType = ""
     )
     return [pscustomobject]@{
-        Ok        = $Ok
-        Date      = $Date
-        None      = $None
-        Unknown   = $Unknown
-        Error     = $Error
-        Source    = $Source
-        QuoteType = $QuoteType
+        Ok           = $Ok
+        Date         = $Date
+        None         = $None
+        Unknown      = $Unknown
+        JustReported = $JustReported
+        Error        = $Error
+        Source       = $Source
+        QuoteType    = $QuoteType
     }
 }
 
+function Get-EarningsDateAgeDays([string]$dateStr) {
+    if ([string]::IsNullOrWhiteSpace($dateStr)) { return $null }
+    try {
+        $dt = [datetime]::Parse($dateStr).Date
+        return [int](($dt - (Get-Date).Date).TotalDays)
+    } catch {
+        return $null
+    }
+}
+
+function Get-EarningsDateDisposition([string]$dateStr) {
+    $days = Get-EarningsDateAgeDays $dateStr
+    if ($null -eq $days) { return "missing" }
+    if ($days -ge 0) { return "upcoming" }
+    if ($days -ge (-1 * [int]$EarningsPastDateGraceDays)) { return "just_reported" }
+    return "expired"
+}
+
+function ConvertTo-NormalizedEarningsLookup($info) {
+    if ($null -eq $info) {
+        return New-EarningsLookupResult -Ok $false -Unknown $true -Error "empty lookup"
+    }
+    $src = if ($info.Source) { [string]$info.Source } else { "" }
+    $qt  = if ($info.QuoteType) { [string]$info.QuoteType } else { "" }
+    if ($info.None -and -not $info.Unknown) {
+        return New-EarningsLookupResult -Ok $true -Date $null -None $true -Unknown $false -Source $src -QuoteType $qt
+    }
+    if (-not $info.Date) {
+        return New-EarningsLookupResult -Ok ([bool]$info.Ok) -Date $null -None ([bool]$info.None) `
+            -Unknown ([bool]$info.Unknown -or -not $info.Ok) -Error $info.Error -Source $src -QuoteType $qt
+    }
+    $disp = Get-EarningsDateDisposition ([string]$info.Date)
+    if ($disp -eq "upcoming") {
+        return New-EarningsLookupResult -Ok $true -Date ([string]$info.Date) -None $false -Unknown $false `
+            -JustReported $false -Source $src -QuoteType $qt
+    }
+    if ($disp -eq "just_reported") {
+        return New-EarningsLookupResult -Ok $true -Date ([string]$info.Date) -None $false -Unknown $false `
+            -JustReported $true -Source $src -QuoteType $qt
+    }
+    return New-EarningsLookupResult -Ok $false -Date ([string]$info.Date) -None $false -Unknown $true `
+        -JustReported $false -Error ("earnings date {0} is in the past and no next date is posted" -f $info.Date) `
+        -Source $src -QuoteType $qt
+}
+
 function Test-EarningsLookupUsable($info) {
-    # Dated stocks and confirmed fund 'none' count as coverage. Unparsed
-    # stock pages (unknown) do not.
+    # Dated / just-reported stocks and confirmed fund 'none' count as coverage.
+    # Unparsed stock pages and expired past dates (unknown) do not.
     if ($null -eq $info) { return $false }
-    if ($info.Unknown) { return $false }
-    if (-not $info.Ok) { return $false }
-    if ($info.Date) { return $true }
-    if ($info.None) { return $true }
+    $n = ConvertTo-NormalizedEarningsLookup $info
+    if ($n.Unknown) { return $false }
+    if (-not $n.Ok) { return $false }
+    if ($n.Date) { return $true }
+    if ($n.None) { return $true }
     return $false
 }
 
@@ -220,11 +286,21 @@ function Load-EarningsCalendar {
         @{ N = "source";           V = "" },
         @{ N = "coverage_from";    V = "" },
         @{ N = "coverage_through"; V = "" },
-        @{ N = "coverage_mode";    V = "" }
+        @{ N = "coverage_mode";    V = "" },
+        @{ N = "nasdaq_down_et_date"; V = "" },
+        @{ N = "nasdaq_down_reason";  V = "" }
     )) {
         if (-not (Get-Member -InputObject $cal -Name $pair.N -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
             $cal | Add-Member -NotePropertyName $pair.N -NotePropertyValue $pair.V -Force
         }
+    }
+    if (-not (Get-Member -InputObject $cal -Name "log_state" -MemberType NoteProperty -ErrorAction SilentlyContinue) -or $null -eq $cal.log_state) {
+        $cal | Add-Member -NotePropertyName "log_state" -NotePropertyValue ([pscustomobject]@{
+            et_date = ""
+            nasdaq_unavailable_logged = $false
+            unknown_detail_logged = @()
+            just_reported_logged = @()
+        }) -Force
     }
     if (-not (Get-Member -InputObject $cal -Name "events" -MemberType NoteProperty -ErrorAction SilentlyContinue) -or $null -eq $cal.events) {
         $cal | Add-Member -NotePropertyName "events" -NotePropertyValue @() -Force
@@ -347,9 +423,85 @@ function Get-EarningsUnknownSymbols {
         $status = [string]$cached.status
         if ($status -eq "unknown") { $unknown += $sym; continue }
         # Legacy bug: stocks cached as 'none' after an unparsed HTML page.
-        if ($status -eq "none" -and -not (Test-EarningsKnownFund $sym)) { $unknown += $sym }
+        if ($status -eq "none" -and -not (Test-EarningsKnownFund $sym)) { $unknown += $sym; continue }
+        # Past date stored as 'dated' (Yahoo v7 earningsTimestampStart lag).
+        if ($cached.next_earnings_date -and -not (Test-EarningsKnownFund $sym)) {
+            $disp = Get-EarningsDateDisposition ([string]$cached.next_earnings_date)
+            if ($disp -eq "expired") { $unknown += $sym }
+        }
     }
     return @($unknown | Select-Object -Unique)
+}
+
+function Get-EarningsUnknownReason($cal, [string]$symbol) {
+    $cached = Get-CachedSymbolEarnings $cal $symbol
+    if ($null -eq $cached) { return "no cached earnings row" }
+    if ($cached.reason) { return [string]$cached.reason }
+    $status = [string]$cached.status
+    if ($status -eq "none" -and -not (Test-EarningsKnownFund $symbol)) {
+        return "legacy stock cache status none"
+    }
+    if ($cached.next_earnings_date) {
+        $disp = Get-EarningsDateDisposition ([string]$cached.next_earnings_date)
+        if ($disp -eq "expired") {
+            return ("earnings date {0} is in the past and no next date is posted" -f $cached.next_earnings_date)
+        }
+    }
+    if ($status -eq "unknown") { return "no usable earnings date" }
+    return "no usable earnings date"
+}
+
+function Get-EarningsLogState($cal) {
+    $todayEt = Get-EarningsEasternDate
+    if ($null -eq $cal.log_state) {
+        $cal | Add-Member -NotePropertyName "log_state" -NotePropertyValue ([pscustomobject]@{
+            et_date = $todayEt
+            nasdaq_unavailable_logged = $false
+            unknown_detail_logged = @()
+            just_reported_logged = @()
+        }) -Force
+    }
+    if ([string]$cal.log_state.et_date -ne $todayEt) {
+        $cal.log_state.et_date = $todayEt
+        $cal.log_state.nasdaq_unavailable_logged = $false
+        $cal.log_state.unknown_detail_logged = @()
+        $cal.log_state.just_reported_logged = @()
+    }
+    if ($null -eq $cal.log_state.unknown_detail_logged) { $cal.log_state.unknown_detail_logged = @() }
+    if ($null -eq $cal.log_state.just_reported_logged) { $cal.log_state.just_reported_logged = @() }
+    return $cal.log_state
+}
+
+function Test-EarningsNasdaqDownToday($cal) {
+    if ($null -eq $cal) { $cal = Load-EarningsCalendar }
+    $down = [string]$cal.nasdaq_down_et_date
+    if ([string]::IsNullOrWhiteSpace($down)) { return $false }
+    return ($down -eq (Get-EarningsEasternDate))
+}
+
+function Set-EarningsNasdaqDown($cal, [string]$reason) {
+    $cal.nasdaq_down_et_date = Get-EarningsEasternDate
+    $cal.nasdaq_down_reason = $(if ($reason) { $reason } else { "Nasdaq fetch failed" })
+}
+
+function Clear-EarningsNasdaqDown($cal) {
+    $cal.nasdaq_down_et_date = ""
+    $cal.nasdaq_down_reason = ""
+}
+
+function Write-EarningsNasdaqUnavailable {
+    param($cal, [string]$Reason, [int]$BlackoutDays = 2)
+    if ($null -eq $cal) { $cal = Load-EarningsCalendar }
+    $state = Get-EarningsLogState $cal
+    $why = if ($Reason) { $Reason } elseif ($cal.nasdaq_down_reason) { [string]$cal.nasdaq_down_reason } else { "Nasdaq fetch failed" }
+    if (-not [bool]$state.nasdaq_unavailable_logged) {
+        Write-Host ("  [EARNINGS] Nasdaq unavailable, using Yahoo ({0})" -f $why) -ForegroundColor DarkYellow
+        $state.nasdaq_unavailable_logged = $true
+        $cal.log_state = $state
+        try { Save-EarningsCalendar $cal } catch {}
+    }
+    Write-EarningsAlertRecord -Type "EARNINGS_SOURCE_DEGRADED" -Severity "info" -GlobalBlock $false `
+        -Reasons @("Nasdaq unavailable, using Yahoo", $why) -UnknownSymbols @() -BlackoutDays $BlackoutDays
 }
 
 function Write-EarningsAlertRecord {
@@ -429,9 +581,61 @@ function Write-EarningsFreshnessAlert {
             -Reasons @($h.Reasons) -UnknownSymbols $unknown -BlackoutDays $blackoutDays
     }
     if ($unknown.Count -gt 0) {
-        Write-Host ("  [EARNINGS][UNKNOWN] no usable date for {0} -- blocking NEW entries in those symbols only" -f ($unknown -join ",")) -ForegroundColor DarkYellow
+        $calLog = Load-EarningsCalendar
+        $logState = Get-EarningsLogState $calLog
+        $already = @($logState.unknown_detail_logged | ForEach-Object { [string]$_ })
+        $dirty = $false
+        foreach ($sym in $unknown) {
+            if ($already -contains $sym) { continue }
+            $reason = Get-EarningsUnknownReason $calLog $sym
+            Write-Host ("  [EARNINGS][UNKNOWN] {0} -- {1} -- blocking NEW entries in this symbol only" -f $sym, $reason) -ForegroundColor DarkYellow
+            $already += $sym
+            $dirty = $true
+        }
+        if ($dirty) {
+            $logState.unknown_detail_logged = @($already | Select-Object -Unique)
+            $calLog.log_state = $logState
+            try { Save-EarningsCalendar $calLog } catch {}
+        }
+        Write-Host ("  [EARNINGS] blocked (unknown date): {0}" -f ($unknown -join ", ")) -ForegroundColor DarkYellow
         Write-EarningsAlertRecord -Type "EARNINGS_SYMBOL_UNKNOWN" -Severity "warning" -GlobalBlock $false `
             -Reasons @("held/watchlist or cached symbol has unknown earnings date") -UnknownSymbols $unknown -BlackoutDays $blackoutDays
+    }
+
+    # just_reported is not a block, but the grace must still be visible once per day.
+    $jr = @()
+    $calJr = Load-EarningsCalendar
+    $scan = @()
+    if ($Symbols -and @($Symbols).Count -gt 0) {
+        $scan = @($Symbols | Where-Object { $_ } | ForEach-Object { $_.ToString().ToUpper() } | Select-Object -Unique)
+    }
+    foreach ($sym in $scan) {
+        $cached = Get-CachedSymbolEarnings $calJr $sym
+        if ($null -eq $cached) { continue }
+        if ([string]$cached.status -eq "just_reported") { $jr += $sym; continue }
+        if ($cached.next_earnings_date -and -not (Test-EarningsKnownFund $sym)) {
+            if ((Get-EarningsDateDisposition ([string]$cached.next_earnings_date)) -eq "just_reported") { $jr += $sym }
+        }
+    }
+    $jr = @($jr | Select-Object -Unique)
+    if ($jr.Count -gt 0) {
+        $logState = Get-EarningsLogState $calJr
+        $alreadyJr = @($logState.just_reported_logged | ForEach-Object { [string]$_ })
+        $dirtyJr = $false
+        foreach ($sym in $jr) {
+            if ($alreadyJr -contains $sym) { continue }
+            $cached = Get-CachedSymbolEarnings $calJr $sym
+            $when = if ($cached -and $cached.next_earnings_date) { [string]$cached.next_earnings_date } else { "recent" }
+            Write-Host ("  [EARNINGS] {0} just reported ({1}); next date not posted yet -- grace {2}d, not blocking" -f `
+                $sym, $when, $EarningsPastDateGraceDays) -ForegroundColor DarkGray
+            $alreadyJr += $sym
+            $dirtyJr = $true
+        }
+        if ($dirtyJr) {
+            $logState.just_reported_logged = @($alreadyJr | Select-Object -Unique)
+            $calJr.log_state = $logState
+            try { Save-EarningsCalendar $calJr } catch {}
+        }
     }
 }
 
@@ -447,11 +651,29 @@ function Test-EarningsCacheHasLegacyNone($cal) {
     return $false
 }
 
+function Test-EarningsCacheHasExpiredDated($cal) {
+    # Yesterday's (or today's) cache may still store a past Yahoo date as
+    # 'dated'. That row is not a usable next date; refresh so the cache
+    # itself is rewritten to unknown / just_reported.
+    if ($null -eq $cal -or $null -eq $cal.symbols) { return $false }
+    foreach ($p in @($cal.symbols | Get-Member -MemberType NoteProperty)) {
+        $row = $cal.symbols.($p.Name)
+        if ($null -eq $row) { continue }
+        if (Test-EarningsKnownFund $p.Name) { continue }
+        if (-not $row.next_earnings_date) { continue }
+        $disp = Get-EarningsDateDisposition ([string]$row.next_earnings_date)
+        if ($disp -eq "expired" -and [string]$row.status -ne "unknown") { return $true }
+        if ($disp -eq "just_reported" -and [string]$row.status -eq "dated") { return $true }
+    }
+    return $false
+}
+
 function Test-EarningsRefreshDue {
     param($cal, [switch]$Force)
     if ($Force) { return $true }
     if ($null -eq $cal) { $cal = Load-EarningsCalendar }
     if (Test-EarningsCacheHasLegacyNone $cal) { return $true }
+    if (Test-EarningsCacheHasExpiredDated $cal) { return $true }
     $successStamp = if ($cal.last_success) { [string]$cal.last_success } else { [string]$cal.last_refreshed }
     if ([string]::IsNullOrWhiteSpace($successStamp)) { return $true }
     $successEt = ConvertTo-EarningsEasternDate $successStamp
@@ -516,7 +738,9 @@ function _Fetch-NasdaqEarningsForDate([datetime]$date) {
         }
         return $out
     } catch {
-        Write-Host ("  [EARNINGS][WARN] Nasdaq fetch failed for {0}: {1}" -f $dateStr, $_.Exception.Message) -ForegroundColor Yellow
+        # One daily degraded line is emitted by Refresh-EarningsCalendar.
+        # Do not WARN per date: Nasdaq is unreachable from this box.
+        $script:EarningsNasdaqLastError = $_.Exception.Message
         return $null
     }
 }
@@ -582,7 +806,7 @@ function ConvertFrom-YahooQuoteV7Result($quote) {
     if (-not $start -and $null -ne $quote.earningsTimestampEnd) { $start = Convert-YahooUnixToEtDate $quote.earningsTimestampEnd }
 
     if ($start) {
-        return New-EarningsLookupResult -Ok $true -Date $start -None $false -Unknown $false -Source "yahoo_v7" -QuoteType $qt
+        return ConvertTo-NormalizedEarningsLookup (New-EarningsLookupResult -Ok $true -Date $start -None $false -Unknown $false -Source "yahoo_v7" -QuoteType $qt)
     }
     if ($isFund) {
         return New-EarningsLookupResult -Ok $true -Date $null -None $true -Unknown $false -Source "yahoo_v7" -QuoteType $qt
@@ -677,7 +901,7 @@ function ConvertFrom-YahooQuoteHtml([string]$html, [string]$symbol) {
         $m = [regex]::Match($html, '"earningsDate"\s*:\s*\[\s*\{\s*"raw"\s*:\s*\d+\s*,\s*"fmt"\s*:\s*"(\d{4}-\d{2}-\d{2})"')
     }
     if ($m.Success) {
-        return New-EarningsLookupResult -Ok $true -Date $m.Groups[1].Value -None $false -Unknown $false -Source "yahoo_html" -QuoteType $qt
+        return ConvertTo-NormalizedEarningsLookup (New-EarningsLookupResult -Ok $true -Date $m.Groups[1].Value -None $false -Unknown $false -Source "yahoo_html" -QuoteType $qt)
     }
     $isFund = (Test-EarningsFundQuoteType $qt) -or (Test-EarningsKnownFund $sym)
     if ($isFund) {
@@ -701,12 +925,12 @@ function _Fetch-YahooEarningsHtmlOnce([string]$symbol) {
     try {
         $resp = Invoke-WebRequest -Uri $uri -Method GET -Headers $headers -UseBasicParsing -TimeoutSec 15
         $parsed = ConvertFrom-YahooQuoteHtml ([string]$resp.Content) $sym
-        if (-not $parsed.Ok) {
-            Write-Host ("  [EARNINGS][WARN] Yahoo HTML parse incomplete for {0}: {1}" -f $sym, $parsed.Error) -ForegroundColor Yellow
+        if (-not $parsed.Ok -and -not $script:EarningsQuietHtml) {
+            Write-Host ("  [EARNINGS] Yahoo HTML parse incomplete for {0}: {1}" -f $sym, $parsed.Error) -ForegroundColor DarkGray
         }
         return $parsed
     } catch {
-        Write-Host ("  [EARNINGS][WARN] Yahoo HTML fetch failed for {0}: {1}" -f $sym, $_.Exception.Message) -ForegroundColor Yellow
+        Write-Host ("  [EARNINGS] Yahoo HTML fetch failed for {0}: {1}" -f $sym, $_.Exception.Message) -ForegroundColor DarkYellow
         return New-EarningsLookupResult -Ok $false -Unknown $true -Error $_.Exception.Message -Source "yahoo_html"
     }
 }
@@ -754,15 +978,26 @@ function Get-CachedSymbolEarnings($cal, [string]$symbol) {
 
 function Set-CachedSymbolEarnings($cal, [string]$symbol, $info) {
     $sym = $symbol.ToUpper()
+    $n = ConvertTo-NormalizedEarningsLookup $info
     $status = "unknown"
-    if ($info.None -and -not $info.Unknown) { $status = "none" }
-    elseif ($info.Date) { $status = "dated" }
-    elseif ($info.Unknown -or -not $info.Ok) { $status = "unknown" }
-    $src = if ($info.Source) { [string]$info.Source } else { "yahoo" }
+    if ($n.None -and -not $n.Unknown) { $status = "none" }
+    elseif ($n.JustReported) { $status = "just_reported" }
+    elseif ($n.Date -and -not $n.Unknown) { $status = "dated" }
+    elseif ($n.Unknown -or -not $n.Ok) { $status = "unknown" }
+    $src = if ($n.Source) { [string]$n.Source } else { "yahoo" }
+    $reason = $null
+    if ($status -eq "unknown") {
+        if ($n.Error) { $reason = [string]$n.Error }
+        elseif ($n.Date) { $reason = ("earnings date {0} is in the past and no next date is posted" -f $n.Date) }
+        else { $reason = "no usable earnings date" }
+    } elseif ($status -eq "just_reported") {
+        $reason = ("reported {0}; next date not posted yet" -f $n.Date)
+    }
     $row = [pscustomobject]@{
-        next_earnings_date = $(if ($info.Date) { $info.Date } else { $null })
+        next_earnings_date = $(if ($n.Date) { $n.Date } else { $null })
         status             = $status
         source             = $src
+        reason             = $reason
         fetched_at         = (Get-Date).ToString("o")
     }
     $cal.symbols | Add-Member -NotePropertyName $sym -NotePropertyValue $row -Force
@@ -777,6 +1012,10 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
     if ($ovr) {
         try {
             $dt = [datetime]::Parse($ovr).Date
+            $disp = Get-EarningsDateDisposition ($dt.ToString("yyyy-MM-dd"))
+            if ($disp -eq "expired") {
+                return [pscustomobject]@{ Known = $false; Date = $dt.ToString("yyyy-MM-dd"); Days = $null; Source = "override_expired" }
+            }
             return [pscustomobject]@{ Known = $true; Date = $dt.ToString("yyyy-MM-dd"); Days = [int](($dt - $today).TotalDays); Source = "override" }
         } catch {}
     }
@@ -796,17 +1035,35 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
             }
             # Legacy stock 'none' is not trusted.
         } elseif ($status -eq "unknown") {
-            # fall through to live lookup once; if that fails, stay unknown
+            # Already unknown. If we fetched today, do not live-lookup again
+            # this cycle (each bot cycle is a new process). Next refresh retries.
+            $fetchedEt = ConvertTo-EarningsEasternDate ([string]$cached.fetched_at)
+            if ($fetchedEt -eq (Get-EarningsEasternDate)) {
+                return [pscustomobject]@{ Known = $false; Date = $null; Days = $null; Source = "unknown" }
+            }
         } elseif ($cached.next_earnings_date) {
             try {
                 $dt = [datetime]::Parse([string]$cached.next_earnings_date).Date
-                return [pscustomobject]@{ Known = $true; Date = $dt.ToString("yyyy-MM-dd"); Days = [int](($dt - $today).TotalDays); Source = "yahoo" }
+                $disp = Get-EarningsDateDisposition ($dt.ToString("yyyy-MM-dd"))
+                if ($disp -eq "expired") {
+                    $fetchedEt = ConvertTo-EarningsEasternDate ([string]$cached.fetched_at)
+                    if ($fetchedEt -eq (Get-EarningsEasternDate) -and [string]$cached.status -eq "unknown") {
+                        return [pscustomobject]@{ Known = $false; Date = $dt.ToString("yyyy-MM-dd"); Days = $null; Source = "unknown" }
+                    }
+                    # Past date beyond grace: treat as unknown. Fall through to
+                    # a live lookup unless we already tried today.
+                    if ($fetchedEt -eq (Get-EarningsEasternDate)) {
+                        return [pscustomobject]@{ Known = $false; Date = $dt.ToString("yyyy-MM-dd"); Days = $null; Source = "unknown" }
+                    }
+                } else {
+                    return [pscustomobject]@{ Known = $true; Date = $dt.ToString("yyyy-MM-dd"); Days = [int](($dt - $today).TotalDays); Source = $(if ($status -eq "just_reported" -or $disp -eq "just_reported") { "yahoo_just_reported" } else { "yahoo" }) }
+                }
             } catch {}
         }
     }
 
     # On-demand Yahoo lookup when the 14-day events list has no row for this name.
-    $live = Resolve-YahooEarningsForSymbol $sym
+    $live = ConvertTo-NormalizedEarningsLookup (Resolve-YahooEarningsForSymbol $sym)
     if ($live) {
         try {
             Set-CachedSymbolEarnings $cal $sym $live
@@ -817,9 +1074,9 @@ function Resolve-SymbolEarningsDate([string]$symbol) {
         if ($live.None -and -not $live.Unknown) {
             return [pscustomobject]@{ Known = $true; Date = $null; Days = $null; Source = "yahoo_none" }
         }
-        if ($live.Date) {
+        if ($live.Date -and -not $live.Unknown) {
             $dt = [datetime]::Parse($live.Date).Date
-            return [pscustomobject]@{ Known = $true; Date = $live.Date; Days = [int](($dt - $today).TotalDays); Source = $(if ($live.Source) { $live.Source } else { "yahoo" }) }
+            return [pscustomobject]@{ Known = $true; Date = $live.Date; Days = [int](($dt - $today).TotalDays); Source = $(if ($live.JustReported) { "yahoo_just_reported" } elseif ($live.Source) { $live.Source } else { "yahoo" }) }
         }
     }
     return [pscustomobject]@{ Known = $false; Date = $null; Days = $null; Source = "unknown" }
@@ -856,30 +1113,40 @@ function Refresh-EarningsCalendar {
         return @($cal.events).Count
     }
 
-    Write-Host ("  [EARNINGS] refreshing from Nasdaq ({0} days forward, 5s timeout)..." -f $lookaheadDays) -ForegroundColor Cyan
     $all = @()
     $today = (Get-Date).Date
-    $consecutiveFail = 0
     $nasdaqFailed = $false
     $daysOk = 0
-    for ($d = 0; $d -lt $lookaheadDays; $d++) {
-        $day = $today.AddDays($d)
-        $dayEvents = _Fetch-NasdaqEarningsForDate $day
-        if ($null -eq $dayEvents) {
-            $nasdaqFailed = $true
-            $consecutiveFail++
-            Write-Host ("  [EARNINGS][WARN] Nasdaq returned no usable response for {0}" -f $day.ToString("yyyy-MM-dd")) -ForegroundColor Yellow
-        } else {
-            $daysOk++
-            $consecutiveFail = 0
-            if (@($dayEvents).Count -gt 0) { $all += $dayEvents }
+    $skipNasdaq = (-not $Force) -and (Test-EarningsNasdaqDownToday $cal)
+
+    if ($skipNasdaq) {
+        $nasdaqFailed = $true
+        Write-EarningsNasdaqUnavailable -cal $cal -Reason ([string]$cal.nasdaq_down_reason) -BlackoutDays $blackoutDays
+        $cal = Load-EarningsCalendar
+    } else {
+        Write-Host ("  [EARNINGS] refreshing from Nasdaq ({0} days forward, 5s timeout)..." -f $lookaheadDays) -ForegroundColor Cyan
+        $script:EarningsNasdaqLastError = $null
+        for ($d = 0; $d -lt $lookaheadDays; $d++) {
+            $day = $today.AddDays($d)
+            $dayEvents = _Fetch-NasdaqEarningsForDate $day
+            if ($null -eq $dayEvents) {
+                $nasdaqFailed = $true
+                # First failed day is enough: this box cannot reach api.nasdaq.com.
+                # Remaining days would only add timeouts.
+                break
+            } else {
+                $daysOk++
+                if (@($dayEvents).Count -gt 0) { $all += $dayEvents }
+            }
+            if (-not $script:EarningsNasdaqFetcher) { Start-Sleep -Milliseconds 250 }
         }
-        # Abort early: 3 failed days in a row means Nasdaq is broken or blocking us.
-        if ($consecutiveFail -ge 3 -and $all.Count -eq 0) {
-            Write-Host "  [EARNINGS][WARN] 3 Nasdaq dates failed in a row -- aborting Nasdaq walk" -ForegroundColor DarkYellow
-            break
+        if ($nasdaqFailed) {
+            $why = if ($script:EarningsNasdaqLastError) { [string]$script:EarningsNasdaqLastError } else { "Nasdaq returned no usable response" }
+            Set-EarningsNasdaqDown $cal $why
+            Save-EarningsCalendar $cal
+            Write-EarningsNasdaqUnavailable -cal $cal -Reason $why -BlackoutDays $blackoutDays
+            $cal = Load-EarningsCalendar
         }
-        if (-not $script:EarningsNasdaqFetcher) { Start-Sleep -Milliseconds 250 }
     }
 
     $cal.last_attempted = (Get-Date).ToString("o")
@@ -893,6 +1160,7 @@ function Refresh-EarningsCalendar {
         $cal.coverage_from    = $today.ToString("yyyy-MM-dd")
         $cal.coverage_through = $today.AddDays($lookaheadDays - 1).ToString("yyyy-MM-dd")
         $cal.coverage_mode    = "nasdaq_market"
+        Clear-EarningsNasdaqDown $cal
         Save-EarningsCalendar $cal
         Write-Host ("  [EARNINGS] cached {0} events covering {1} .. {2} (nasdaq)" -f `
             $all.Count, $cal.coverage_from, $cal.coverage_through) -ForegroundColor Green
@@ -900,8 +1168,8 @@ function Refresh-EarningsCalendar {
         return $all.Count
     }
 
-    if ($nasdaqFailed -or $all.Count -eq 0) {
-        Write-Host "  [EARNINGS][WARN] Nasdaq refresh failed or returned no rows -- trying Yahoo Finance fallback" -ForegroundColor Yellow
+    if (-not $nasdaqFailed -and $all.Count -eq 0) {
+        Write-Host "  [EARNINGS] Nasdaq returned no rows -- trying Yahoo Finance fallback" -ForegroundColor DarkYellow
     }
 
     $yahoo = Invoke-YahooEarningsFallback $cal $lookaheadDays
@@ -915,7 +1183,7 @@ function Refresh-EarningsCalendar {
 
     $cal.last_status = "failed"
     Save-EarningsCalendar $cal
-    Write-Host "  [EARNINGS][WARN] refresh failed on Nasdaq and Yahoo -- keeping previous cache" -ForegroundColor Yellow
+    Write-Host "  [EARNINGS] refresh failed on Nasdaq and Yahoo -- keeping previous cache" -ForegroundColor DarkYellow
     Write-EarningsFreshnessAlert -blackoutDays $blackoutDays
     return @($cal.events).Count
 }
@@ -949,7 +1217,10 @@ function Invoke-YahooEarningsFallback($cal, [int]$lookaheadDays) {
     }
 
     $ok = 0; $fail = 0
+    $unknowns = @()
     $events = @()
+    $script:EarningsQuietHtml = $true
+    try {
     foreach ($sym in $symbols) {
         $info = $null
         if ($quoteMap -and $quoteMap.ContainsKey($sym) -and (Test-EarningsLookupUsable $quoteMap[$sym])) {
@@ -957,18 +1228,22 @@ function Invoke-YahooEarningsFallback($cal, [int]$lookaheadDays) {
         } else {
             $info = _Fetch-YahooEarningsForSymbol $sym
             if (-not (Test-EarningsLookupUsable $info) -and $quoteMap.ContainsKey($sym) -and $quoteMap[$sym].Unknown) {
-                # Keep unknown rather than inventing 'none'.
+                # Keep unknown rather than inventing 'none'. Prefer the
+                # expired-date reason when v7 returned a stale past date.
                 if (-not $info -or -not $info.Unknown) { $info = $quoteMap[$sym] }
+                elseif ($quoteMap[$sym].Date -and -not $info.Date) { $info = $quoteMap[$sym] }
             }
         }
+        $info = ConvertTo-NormalizedEarningsLookup $info
         if (-not (Test-EarningsLookupUsable $info)) {
             $fail++
+            $unknowns += $sym
             if ($info) { Set-CachedSymbolEarnings $cal $sym $info }
             continue
         }
         $ok++
         Set-CachedSymbolEarnings $cal $sym $info
-        if ($info.Date) {
+        if ($info.Date -and -not $info.JustReported) {
             try {
                 $dt = [datetime]::Parse($info.Date).Date
                 if ($dt -ge $today -and $dt -le $through) {
@@ -978,12 +1253,18 @@ function Invoke-YahooEarningsFallback($cal, [int]$lookaheadDays) {
         }
         if (-not $script:EarningsYahooFetcher -and -not $script:EarningsYahooQuoteFetcher) { Start-Sleep -Milliseconds 40 }
     }
+    } finally {
+        $script:EarningsQuietHtml = $false
+    }
 
-    Write-Host ("  [EARNINGS] Yahoo fallback result: {0} ok, {1} failed" -f $ok, $fail) -ForegroundColor $(if ($fail -gt 0) { "Yellow" } else { "Green" })
+    Write-Host ("  [EARNINGS] Yahoo fallback result: {0} usable, {1} unknown (per-symbol block)" -f $ok, $fail) -ForegroundColor $(if ($fail -gt 0) { "DarkYellow" } else { "Green" })
+    if ($unknowns.Count -gt 0) {
+        Write-Host ("  [EARNINGS] unknown after refresh: {0}" -f (($unknowns | Select-Object -Unique) -join ", ")) -ForegroundColor DarkYellow
+    }
     # Need a usable majority; unparsed/unknown pages do not count as OK.
     # A handful of misses can be filled on demand later and stay per-symbol blocked.
     if ($ok -lt [Math]::Max(5, [int]($symbols.Count * 0.6))) {
-        Write-Host "  [EARNINGS][WARN] Yahoo fallback coverage too thin" -ForegroundColor Yellow
+        Write-Host "  [EARNINGS] Yahoo fallback coverage too thin -- calendar stays unhealthy" -ForegroundColor DarkYellow
         return [pscustomobject]@{ Ok = $false; Fetched = $ok; Failed = $fail }
     }
 
@@ -1038,6 +1319,9 @@ function Test-EarningsBlackout {
     $info = Resolve-SymbolEarningsDate $symbol
     if (-not $info.Known) { return $true }
     if ($null -eq $info.Days) { return $false }
+    # just_reported: Days is negative but within the grace window. The print
+    # already happened, so this is not a blackout. Expired past dates never
+    # reach here: Resolve-SymbolEarningsDate returns Known=$false for those.
     if ([int]$info.Days -lt 0) { return $false }
     return ([int]$info.Days -le $blackoutDays)
 }
