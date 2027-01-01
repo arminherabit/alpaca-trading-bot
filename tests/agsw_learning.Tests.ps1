@@ -356,3 +356,114 @@ Describe 'PR #29 state migration' {
         $closedAt | Should -BeGreaterThan $learnAt
     }
 }
+
+Describe 'Timezone-stable trade ids' {
+    It 'treats timezone-less UTC clocks as UTC in both PDT and PST' {
+        $probe = @'
+$ErrorActionPreference = "Stop"
+. ./alpaca_learning.ps1
+$pdt = ConvertTo-LearningIdStamp "10/27/2026 14:30:36"
+$pst = ConvertTo-LearningIdStamp "12/07/2026 18:18:03"
+$iso = ConvertTo-LearningIdStamp "2026-10-27T14:30:36.4006052Z"
+if ($pdt -ne "2026-10-27T14:30:36Z") { throw "PDT stamp $pdt" }
+if ($pst -ne "2026-12-07T18:18:03Z") { throw "PST stamp $pst" }
+if ($iso -ne "2026-10-27T14:30:36Z") { throw "ISO stamp $iso" }
+Write-Output "ok"
+'@
+        $probePath = Join-Path $TestDrive 'tz_probe.ps1'
+        $probe | Set-Content $probePath
+        foreach ($tz in @('UTC', 'America/Los_Angeles')) {
+            $out = & pwsh -NoProfile -Command "`$env:TZ='$tz'; Set-Location '$($script:Root)'; & '$probePath'"
+            $out | Should -Contain 'ok'
+        }
+    }
+
+    It 'does not treat PR #29 or post-PR #31 processed trades as new, across two cycles' {
+        $runner = @'
+param($Root, $StateJson, $Work)
+$ErrorActionPreference = "Stop"
+. (Join-Path $Root "alpaca_client.ps1")
+. (Join-Path $Root "alpaca_learning.ps1")
+New-Item -ItemType Directory -Force -Path (Join-Path $Work "data") | Out-Null
+Copy-Item (Join-Path $Root "alpaca_journal.json") (Join-Path $Work "alpaca_journal.json")
+Copy-Item (Join-Path $Root "alpaca_state.json") (Join-Path $Work "alpaca_state.json")
+Set-Content (Join-Path $Work "data/learning_state.json") $StateJson
+'{"updated_at":null,"params":{}}' | Set-Content (Join-Path $Work "data/agsw_learned_params.json")
+Set-LearningPaths -Root $Work -OverlayPath (Join-Path $Work "data/agsw_learned_params.json") -LedgerPath (Join-Path $Work "data/learning_ledger.jsonl") -StatePath (Join-Path $Work "data/learning_state.json") -JournalPath (Join-Path $Work "alpaca_journal.json") -BotStatePath (Join-Path $Work "alpaca_state.json") -AlertsPath (Join-Path $Work "data/alerts.jsonl") -SetupsShadowPath (Join-Path $Work "data/setups_first_shadow.jsonl") -ScreenerLogPath (Join-Path $Work "data/screener_scores.jsonl")
+$script:LearningBarsBySymbol = @{}
+$cfg = Get-Content (Join-Path $Root "alpaca_config.json") -Raw | ConvertFrom-Json
+$cfg.learning_mode = "shadow"
+$journalBefore = Get-Content (Join-Path $Work "alpaca_journal.json") -Raw
+$samples = @(Get-LearningSamples)
+$before = Get-Content (Join-Path $Work "data/learning_state.json") -Raw | ConvertFrom-Json
+$repaired = @(Repair-LearningProcessedIds $before.processed_ids)
+foreach ($s in $samples) {
+  if ($repaired -notcontains $s.Id) { throw "previously processed trade reported as new: $($s.Id)" }
+}
+$null = Invoke-LearningCycle $cfg $null
+$null = Invoke-LearningCycle $cfg $null
+if ((Get-Content (Join-Path $Work "alpaca_journal.json") -Raw) -ne $journalBefore) { throw "journal rewritten" }
+$state = Get-Content (Join-Path $Work "data/learning_state.json") -Raw | ConvertFrom-Json
+$pltr = @($state.processed_ids | Where-Object { $_ -like "journal|PLTR|*" })
+if ($pltr.Count -ne 1) { throw "PLTR ids: $($pltr -join ',')" }
+if ($pltr[0] -ne "journal|PLTR|2026-10-27T14:30:36Z|2026-10-30T17:50:20Z") { throw "PLTR id $($pltr[0])" }
+$aehl = @($state.processed_ids | Where-Object { $_ -like "dry_shadow|AEHL|*" })
+if ($aehl.Count -ne 1) { throw "AEHL ids: $($aehl -join ',')" }
+if ($aehl[0] -ne "dry_shadow|AEHL|2026-10-14T14:10:30Z|STOP") { throw "AEHL id $($aehl[0])" }
+Write-Output "repaired"
+'@
+        $runnerPath = Join-Path $TestDrive 'tz_cycle.ps1'
+        $runner | Set-Content $runnerPath
+
+        $legacy = Get-Content (Join-Path $script:Root 'data/learning_state.json') -Raw
+        # The committed file may already be the post-PR #31 duplicate. Build both fixtures explicitly.
+        $pr29 = @'
+{
+  "processed_ids": [
+    "journal|PLTR|10/27/2026 14:30:36|10/30/2026 17:50:20",
+    "journal|AAPL|10/29/2026 14:01:16|10/30/2026 18:30:18",
+    "journal|TSLA|10/27/2026 14:01:00|11/04/2026 14:40:21",
+    "journal|AMZN|11/04/2026 15:01:23|11/05/2026 15:50:17",
+    "journal|SOFI|10/28/2026 14:01:47|11/05/2026 16:20:22",
+    "journal|PFE|10/29/2026 13:50:42|11/06/2026 14:40:19",
+    "journal|AVGO|11/05/2026 15:20:27|11/10/2026 15:00:25",
+    "journal|NKE|11/04/2026 14:50:31|11/11/2026 16:30:24",
+    "journal|ISRG|11/02/2026 14:50:29|11/19/2026 17:10:20",
+    "journal|SPCX|11/10/2026 14:50:20|11/25/2026 14:36:14",
+    "journal|NVDA|11/05/2026 15:01:28|11/25/2026 14:35:15",
+    "journal|CVX|11/18/2026 19:20:24|11/30/2026 15:28:49",
+    "journal|NET|11/20/2026 14:50:32|11/30/2026 15:28:49",
+    "journal|IBIT|11/13/2026 15:01:29|12/03/2026 14:54:10",
+    "journal|AMZN|12/01/2026 17:53:41|12/04/2026 15:09:19",
+    "journal|RKT|12/02/2026 15:01:51|12/07/2026 18:18:03",
+    "journal|MSFT|12/03/2026 15:13:44|12/08/2026 14:34:05",
+    "journal|MS|12/04/2026 15:09:23|12/09/2026 14:45:26",
+    "journal|OXY|11/17/2026 15:10:30|12/11/2026 14:37:50",
+    "journal|ABBV|12/02/2026 15:14:50|12/15/2026 14:47:13",
+    "journal|GOOGL|11/16/2026 14:50:29|12/21/2026 14:37:06",
+    "dry_shadow|AEHL|10/14/2026 14:10:30|STOP"
+  ],
+  "active_change": null,
+  "last_eval_at": "2027-01-01T16:47:53.383011Z"
+}
+'@
+        $dup = Get-Content (Join-Path $script:Root 'data/learning_state.json') -Raw
+        if ($dup -notmatch '2026-10-27T21:30:36Z') {
+            $dup = $pr29
+        }
+
+        foreach ($fixture in @($pr29, $dup)) {
+            $work = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $statePath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+            $fixture | Set-Content $statePath
+            $out = & pwsh -NoProfile -Command "`$env:TZ='America/Los_Angeles'; & '$runnerPath' -Root '$($script:Root)' -StateJson (Get-Content -Raw '$statePath') -Work '$work' 2>&1"
+            ($out | Out-String) | Should -Match 'repaired'
+            $ledger = Join-Path $work 'data/learning_ledger.jsonl'
+            if (Test-Path $ledger) {
+                $newLines = @(Get-Content $ledger)
+                # A repaired history must not announce the old closes as a fresh batch of 16.
+                ($newLines -join "`n") | Should -Not -Match '16 new close'
+            }
+        }
+    }
+}
