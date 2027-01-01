@@ -134,6 +134,9 @@ jobs:
                  data/earnings_pre_exit_shadow.jsonl
                  data/pool_liquidity_shadow.jsonl
                  data/setups_first_shadow.jsonl
+                 data/agsw_learned_params.json
+                 data/learning_ledger.jsonl
+                 data/learning_state.json
                  reports/opus_options_review_*.md)
           for f in "${FILES[@]}"; do
             if [ -e "$f" ]; then git add -f -- "$f"; fi

@@ -23,6 +23,7 @@ on:
       - 'alpaca_screener.ps1'
       - 'alpaca_bot.ps1'
       - 'alpaca_swing_aggr.ps1'
+      - 'alpaca_learning.ps1'
       - 'alpaca_config.json'
       - '.github/workflows/opus_options_tests.yml'
   workflow_dispatch:

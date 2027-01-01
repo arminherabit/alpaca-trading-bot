@@ -24,6 +24,7 @@ param(
 . (Join-Path $PSScriptRoot "alpaca_news.ps1")
 . (Join-Path $PSScriptRoot "alpaca_earnings.ps1")
 . (Join-Path $PSScriptRoot "alpaca_swing_aggr.ps1")
+. (Join-Path $PSScriptRoot "alpaca_learning.ps1")
 
 $StatePath   = Join-Path $PSScriptRoot "alpaca_state.json"
 $PendingPath = Join-Path $PSScriptRoot "pending_approval.json"
@@ -959,6 +960,11 @@ function Run-Scan($cfg, $state) {
     try { Sync-TickerMemoryFromJournal | Out-Null } catch {
         Write-Host ("  [MEMORY][WARN] journal reconcile failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
     }
+    # Bounded learner: recompute after journal closes, including when the market
+    # is shut. Never places, modifies, or cancels orders.
+    try { $cfg = Invoke-LearningCycle $cfg $state } catch {
+        Write-Host ("  [LEARN][WARN] {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    }
 
     # ── Weekly self-review ────────────────────────────────────────────────
     # First scan of each new ISO week: aggregate last week's closed journal
@@ -1310,6 +1316,10 @@ function Run-Scan($cfg, $state) {
             foreach ($o in @($aggrOO)) { if ($o -and $o.symbol) { $aggrWorking[$o.symbol] = $true } }
             Invoke-AggrCycle $cfg $state $regime $spyDaily $equity $bp $myAllPositions $allPositions $aggrWorking (Test-SwingEntryWindow)
             Save-State $state
+            # Shadow books close inside the AGSW cycle. Evaluate again if a shadow trade closed.
+            try { $cfg = Invoke-LearningCycle $cfg $state } catch {
+                Write-Host ("  [LEARN][WARN] {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+            }
         } catch {
             Write-Host ("  [AGGR] cycle error: {0}" -f $_.Exception.Message) -ForegroundColor Red
         }

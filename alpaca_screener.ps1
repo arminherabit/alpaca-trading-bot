@@ -816,6 +816,57 @@ function Get-Snapshots($cfg, [string[]]$symbols) {
 #   4. GAP       -- pre-market direction gives momentum context
 #   5. TRACK     -- has the bot worked well with this ticker before?
 
+# Screener score weights. Defaults match the shipped Score-Candidate points.
+# The AGSW learner may overlay these in memory; it never edits this file.
+$script:ScreenerScoreWeights = @{
+    S020 = 0.5
+    S021_extreme = 3.0
+    S021_high = 2.0
+    S021_elevated = 1.0
+    S022_large = 2.0
+    S022_mid = 1.2
+    S022_small = 0.5
+    S023_high = 1.5
+    S023_good = 1.0
+    S023_ok = 0.3
+    S023_early = 0.1
+    S024 = 0.8
+    S029_hot = 2.0
+    S029_weak = -1.0
+    S032_proven = 1.0
+    S032_ok = 0.3
+    S032_poor = -0.8
+}
+
+function Get-ScreenerScoreWeight([string]$key, [double]$fallback) {
+    if ($script:ScreenerScoreWeights -and $script:ScreenerScoreWeights.ContainsKey($key)) {
+        try { return [double]$script:ScreenerScoreWeights[$key] } catch { return $fallback }
+    }
+    return $fallback
+}
+
+function Set-ScreenerScoreWeights($overlay) {
+    $defaults = @{
+        S020 = 0.5; S021_extreme = 3.0; S021_high = 2.0; S021_elevated = 1.0
+        S022_large = 2.0; S022_mid = 1.2; S022_small = 0.5
+        S023_high = 1.5; S023_good = 1.0; S023_ok = 0.3; S023_early = 0.1
+        S024 = 0.8; S029_hot = 2.0; S029_weak = -1.0
+        S032_proven = 1.0; S032_ok = 0.3; S032_poor = -0.8
+    }
+    $next = @{}
+    foreach ($k in $defaults.Keys) { $next[$k] = $defaults[$k] }
+    if ($overlay) {
+        foreach ($k in @($overlay.Keys)) {
+            $leaf = [string]$k
+            if ($leaf.StartsWith("score.")) { $leaf = $leaf.Substring(6) }
+            if ($next.ContainsKey($leaf)) {
+                try { $next[$leaf] = [double]$overlay[$k] } catch {}
+            }
+        }
+    }
+    $script:ScreenerScoreWeights = $next
+}
+
 function Score-Candidate {
     param(
         [string]$symbol,
@@ -860,7 +911,8 @@ function Score-Candidate {
     }
 
     # Sweet-spot bonus
-    if ($price -ge 20 -and $price -le 300) { $score += 0.5; $reasons += "price sweet-spot"; $points.S020 = 0.5 }
+    $wS020 = Get-ScreenerScoreWeight "S020" 0.5
+    if ($price -ge 20 -and $price -le 300) { $score += $wS020; $reasons += "price sweet-spot"; $points.S020 = $wS020 }
 
     # ── 1b. Earnings blackout (hard reject in +/- blackout window) ──────────
     # Never hold through earnings -- the move is binary and unpredictable.
@@ -870,9 +922,12 @@ function Score-Candidate {
 
     # ── 2. Relative Volume -- #1 signal for day traders ──────────────────────
     $rVolStr = "{0:F2}" -f $rVol
-    if    ($rVol -ge 4.0) { $score += 3.0; $reasons += "RVOL ${rVolStr}x EXTREME"; $points.S021 = 3.0 }
-    elseif($rVol -ge 2.5) { $score += 2.0; $reasons += "RVOL ${rVolStr}x HIGH"; $points.S021 = 2.0 }
-    elseif($rVol -ge 1.5) { $score += 1.0; $reasons += "RVOL ${rVolStr}x elevated"; $points.S021 = 1.0 }
+    $wRvolX = Get-ScreenerScoreWeight "S021_extreme" 3.0
+    $wRvolH = Get-ScreenerScoreWeight "S021_high" 2.0
+    $wRvolE = Get-ScreenerScoreWeight "S021_elevated" 1.0
+    if    ($rVol -ge 4.0) { $score += $wRvolX; $reasons += "RVOL ${rVolStr}x EXTREME"; $points.S021 = $wRvolX }
+    elseif($rVol -ge 2.5) { $score += $wRvolH; $reasons += "RVOL ${rVolStr}x HIGH"; $points.S021 = $wRvolH }
+    elseif($rVol -ge 1.5) { $score += $wRvolE; $reasons += "RVOL ${rVolStr}x elevated"; $points.S021 = $wRvolE }
     elseif($rVol -lt 0.8) {
         return [pscustomobject]@{ Symbol = $symbol; Rejected = $true; Reason = "low_rvol_${rVolStr}" }
     }
@@ -880,16 +935,20 @@ function Score-Candidate {
     # ── 3. Gap -- catalyst/momentum signal ───────────────────────────────────
     $absGap    = [Math]::Abs($gapPct)
     $gapStr    = "{0:F1}" -f $gapPct
-    if    ($absGap -ge 5.0) { $score += 2.0; $reasons += "gap ${gapStr}% LARGE"; $points.S022 = 2.0 }
-    elseif($absGap -ge 2.0) { $score += 1.2; $reasons += "gap ${gapStr}%"; $points.S022 = 1.2 }
-    elseif($absGap -ge 0.8) { $score += 0.5; $reasons += "gap ${gapStr}% small"; $points.S022 = 0.5 }
+    $wGapL = Get-ScreenerScoreWeight "S022_large" 2.0
+    $wGapM = Get-ScreenerScoreWeight "S022_mid" 1.2
+    $wGapS = Get-ScreenerScoreWeight "S022_small" 0.5
+    if    ($absGap -ge 5.0) { $score += $wGapL; $reasons += "gap ${gapStr}% LARGE"; $points.S022 = $wGapL }
+    elseif($absGap -ge 2.0) { $score += $wGapM; $reasons += "gap ${gapStr}%"; $points.S022 = $wGapM }
+    elseif($absGap -ge 0.8) { $score += $wGapS; $reasons += "gap ${gapStr}% small"; $points.S022 = $wGapS }
 
     # ── 4. Intraday range -- need movement to profit ──────────────────────────
     # Hard-reject floor scales with session progress: at 10 AM only ~8% of the
     # day has elapsed, so demanding 0.5% range is unrealistic; demand ~0.15%.
     $rngFloor = [Math]::Max(0.10, 0.5 * $sessionFrac)
     $rngStr = "{0:F1}" -f $dailyRangePct
-    if    ($dailyRangePct -ge 3.0)        { $score += 1.5; $reasons += "range ${rngStr}% HIGH"; $points.S023 = 1.5 }
+    $wRngH = Get-ScreenerScoreWeight "S023_high" 1.5
+    if    ($dailyRangePct -ge 3.0)        { $score += $wRngH; $reasons += "range ${rngStr}% HIGH"; $points.S023 = $wRngH }
     elseif($dailyRangePct -ge 1.5)        { $score += 1.0; $reasons += "range ${rngStr}% good"; $points.S023 = 1.0 }
     elseif($dailyRangePct -ge 0.5)        { $score += 0.3; $reasons += "range ${rngStr}% ok"; $points.S023 = 0.3 }
     elseif($dailyRangePct -ge $rngFloor)  { $score += 0.1; $reasons += "range ${rngStr}% early"; $points.S023 = 0.1 }
@@ -899,7 +958,8 @@ function Score-Candidate {
 
     # ── 5. Directional momentum ─────────────────────────────────────────────
     $chgStr = "{0:F1}" -f $changeAbs
-    if ($changeAbs -ge 3.0) { $score += 0.8; $reasons += "moving ${chgStr}%"; $points.S024 = 0.8 }
+    $wChg = Get-ScreenerScoreWeight "S024" 0.8
+    if ($changeAbs -ge 3.0) { $score += $wChg; $reasons += "moving ${chgStr}%"; $points.S024 = $wChg }
 
     # ── 6. News catalyst ────────────────────────────────────────────────────
     # Active news cycle = institutional eyes are on this name today.
@@ -937,15 +997,17 @@ function Score-Candidate {
             $reasons += ("premkt gap ${pmStr}% strength " + $cycleCtx.Premarket.Strength)
             $points.S028 = [double]$cycleCtx.Premarket.Strength
         }
+        $wHot = Get-ScreenerScoreWeight "S029_hot" 2.0
+        $wWeak = Get-ScreenerScoreWeight "S029_weak" -1.0
         if ($cycleCtx.SectorHeat -ge 1.0) {
             $shStr = "{0:F2}" -f $cycleCtx.SectorHeat
-            $score += 2.0
+            $score += $wHot
             $reasons += ("sector " + $cycleCtx.Sector + " hot +${shStr}% vs SPY")
-            $points.S029 = 2.0
+            $points.S029 = $wHot
         } elseif ($cycleCtx.SectorHeat -le -1.0) {
-            $score -= 1.0
+            $score += $wWeak
             $reasons += ("sector " + $cycleCtx.Sector + " weak")
-            $points.S029 = -1.0
+            $points.S029 = $wWeak
         }
         if ($cycleCtx.Theme -and $cycleCtx.Theme.Matches) {
             $score += 1.5
@@ -962,9 +1024,12 @@ function Score-Candidate {
     # ── 8. Historical performance memory ────────────────────────────────────
     $memScore = Get-TickerScore $symbol
     $memStr   = "{0:F2}" -f $memScore
-    if    ($memScore -ge 1.5) { $score += 1.0; $reasons += "memory ${memStr} proven"; $points.S032 = 1.0 }
-    elseif($memScore -ge 1.0) { $score += 0.3; $points.S032 = 0.3 }
-    elseif($memScore -le 0.5) { $score -= 0.8; $reasons += "memory ${memStr} poor"; $points.S032 = -0.8 }
+    $wMemP = Get-ScreenerScoreWeight "S032_proven" 1.0
+    $wMemO = Get-ScreenerScoreWeight "S032_ok" 0.3
+    $wMemB = Get-ScreenerScoreWeight "S032_poor" -0.8
+    if    ($memScore -ge 1.5) { $score += $wMemP; $reasons += "memory ${memStr} proven"; $points.S032 = $wMemP }
+    elseif($memScore -ge 1.0) { $score += $wMemO; $points.S032 = $wMemO }
+    elseif($memScore -le 0.5) { $score += $wMemB; $reasons += "memory ${memStr} poor"; $points.S032 = $wMemB }
 
     $candidate = [pscustomobject]@{
         Symbol         = $symbol

@@ -22,6 +22,29 @@
 
 $SWING_STOP_ATR_MULT = 2.0
 $SWING_TARGET_R      = 3.5
+$script:SWING_STOP_ATR_MULT = 2.0
+$script:SWING_TARGET_R      = 3.5
+
+# Learned geometry is applied in memory only. Base defaults stay 2.0 ATR / 3.5R
+# until the AGSW learner overlay is active (learning_mode=live on paper).
+function Set-SwingLearningGeometry([double]$stopAtrMult, [double]$targetR) {
+    if ($stopAtrMult -gt 0) {
+        $script:SWING_STOP_ATR_MULT = $stopAtrMult
+        $SWING_STOP_ATR_MULT = $stopAtrMult
+    }
+    if ($targetR -gt 0) {
+        $script:SWING_TARGET_R = $targetR
+        $SWING_TARGET_R = $targetR
+    }
+}
+function Get-SwingStopAtrMult {
+    if ($null -ne $script:SWING_STOP_ATR_MULT) { return [double]$script:SWING_STOP_ATR_MULT }
+    return 2.0
+}
+function Get-SwingTargetR {
+    if ($null -ne $script:SWING_TARGET_R) { return [double]$script:SWING_TARGET_R }
+    return 3.5
+}
 $SWING_MIN_BARS      = 60     # need EMA50 + 20-day lookback with margin
 # Reject setups whose stop sits more than this fraction of price away. A
 # 2x-ATR stop normally lands ~3-6% out; when a recent earnings gap inflates
@@ -120,13 +143,13 @@ function Get-SwingBreakoutSignal($cfg, $dailyBars, [string]$swingRegime, $spyBar
 
         $sig.Side  = "buy"
         $sig.Entry = [Math]::Round($price, 2)
-        $sig.Stop  = [Math]::Round($price - $SWING_STOP_ATR_MULT * $atr, 2)
+        $sig.Stop  = [Math]::Round($price - (Get-SwingStopAtrMult) * $atr, 2)
         $risk      = $sig.Entry - $sig.Stop
         if ($risk -le 0) { return $sig }
         if (($risk / $sig.Entry) -gt $SWING_MAX_STOP_PCT) { return $sig }  # ATR too inflated -- untradeable
-        $sig.T1    = [Math]::Round($sig.Entry + $SWING_TARGET_R * $risk, 2)
+        $sig.T1    = [Math]::Round($sig.Entry + (Get-SwingTargetR) * $risk, 2)
         $sig.T2    = $sig.T1
-        $sig.RR    = $SWING_TARGET_R
+        $sig.RR    = (Get-SwingTargetR)
 
         $conf = 50
         $extension = ($price - $high20) / $atr
@@ -157,13 +180,13 @@ function Get-SwingBreakoutSignal($cfg, $dailyBars, [string]$swingRegime, $spyBar
         $sig.Strategy = "BRKDN"
         $sig.Side  = "sell"
         $sig.Entry = [Math]::Round($price, 2)
-        $sig.Stop  = [Math]::Round($price + $SWING_STOP_ATR_MULT * $atr, 2)
+        $sig.Stop  = [Math]::Round($price + (Get-SwingStopAtrMult) * $atr, 2)
         $risk      = $sig.Stop - $sig.Entry
         if ($risk -le 0) { return $sig }
         if (($risk / $sig.Entry) -gt $SWING_MAX_STOP_PCT) { return $sig }  # ATR too inflated -- untradeable
-        $sig.T1    = [Math]::Round([Math]::Max(0.01, $sig.Entry - $SWING_TARGET_R * $risk), 2)
+        $sig.T1    = [Math]::Round([Math]::Max(0.01, $sig.Entry - (Get-SwingTargetR) * $risk), 2)
         $sig.T2    = $sig.T1
-        $sig.RR    = $SWING_TARGET_R
+        $sig.RR    = (Get-SwingTargetR)
 
         $conf = 50
         $extension = ($low20 - $price) / $atr
@@ -224,7 +247,7 @@ function Get-SwingPullbackSignal($cfg, $dailyBars, [string]$swingRegime, $spyBar
             $sig.Entry = [Math]::Round($price, 2)
             # Stop below BOTH the EMA50 and 2x ATR -- whichever is closer caps
             # risk; if EMA50 is further than 3 ATR the setup is too sloppy.
-            $stopAtr   = $price - $SWING_STOP_ATR_MULT * $atr
+            $stopAtr   = $price - (Get-SwingStopAtrMult) * $atr
             $stopEma   = $ema50 - 0.25 * $atr
             $stop      = [Math]::Max($stopAtr, $stopEma)   # tighter of the two
             if (($price - $stop) -gt 3.0 * $atr) { return $sig }
@@ -232,9 +255,9 @@ function Get-SwingPullbackSignal($cfg, $dailyBars, [string]$swingRegime, $spyBar
             $risk      = $sig.Entry - $sig.Stop
             if ($risk -le 0) { return $sig }
             if (($risk / $sig.Entry) -gt $SWING_MAX_STOP_PCT) { return $sig }  # ATR too inflated -- untradeable
-            $sig.T1    = [Math]::Round($sig.Entry + $SWING_TARGET_R * $risk, 2)
+            $sig.T1    = [Math]::Round($sig.Entry + (Get-SwingTargetR) * $risk, 2)
             $sig.T2    = $sig.T1
-            $sig.RR    = $SWING_TARGET_R
+            $sig.RR    = (Get-SwingTargetR)
 
             $conf = 50
             $trendQuality = ($ema20 - $ema50) / $atr        # EMA separation in ATR units
@@ -268,7 +291,7 @@ function Get-SwingPullbackSignal($cfg, $dailyBars, [string]$swingRegime, $spyBar
             $sig.Strategy = "RALLYF"
             $sig.Side  = "sell"
             $sig.Entry = [Math]::Round($price, 2)
-            $stopAtr   = $price + $SWING_STOP_ATR_MULT * $atr
+            $stopAtr   = $price + (Get-SwingStopAtrMult) * $atr
             $stopEma   = $ema50 + 0.25 * $atr
             $stop      = [Math]::Min($stopAtr, $stopEma)
             if (($stop - $price) -gt 3.0 * $atr) { return $sig }
@@ -276,9 +299,9 @@ function Get-SwingPullbackSignal($cfg, $dailyBars, [string]$swingRegime, $spyBar
             $risk      = $sig.Stop - $sig.Entry
             if ($risk -le 0) { return $sig }
             if (($risk / $sig.Entry) -gt $SWING_MAX_STOP_PCT) { return $sig }  # ATR too inflated -- untradeable
-            $sig.T1    = [Math]::Round([Math]::Max(0.01, $sig.Entry - $SWING_TARGET_R * $risk), 2)
+            $sig.T1    = [Math]::Round([Math]::Max(0.01, $sig.Entry - (Get-SwingTargetR) * $risk), 2)
             $sig.T2    = $sig.T1
-            $sig.RR    = $SWING_TARGET_R
+            $sig.RR    = (Get-SwingTargetR)
 
             $conf = 50
             $trendQuality = ($ema50 - $ema20) / $atr

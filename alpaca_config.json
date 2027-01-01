@@ -5,6 +5,9 @@
 
   "paper_trading": true,
 
+  "//learning_mode": "Master kill switch for the AGSW bounded learner. live (default, owner 2027-01-01) = on Alpaca paper, auto-apply a parameter change that passed the evidence bar, with no per-change approval. shadow = evaluate and append the ledger only. off = skip the learner and do not apply data/agsw_learned_params.json. The learner never edits this flag or alpaca_config.json.",
+  "learning_mode": "live",
+
   "scan_mode":     "swing",
   "hold_days_max": 12,
 
@@ -118,6 +121,15 @@
     "hold_days_max": 12,
     "dummy_tp_r": 3.5,
     "max_extension_atr": 3.0,
+    "//swing_stop_atr_mult": "Stop distance in daily ATR for BRKOUT/BRKDN, and the ATR leg of PULLBK/RALLYF. Shipped 2.0. The learner may overlay this within 1.5-2.5, step 0.10.",
+    "swing_stop_atr_mult": 2.0,
+    "regime_size_bull": 1.0,
+    "regime_size_neutral": 0.5,
+    "regime_size_bear": 0.75,
+    "regime_size_ranging": 0.6,
+    "vix_size_elevated": 0.6,
+    "vix_size_high": 0.4,
+    "vix_size_panic": 0.25,
     "partial_exit_r": 0,
     "partial_exit_fraction": 0.3333,
     "dd_start_equity": 95554.16,
