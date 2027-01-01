@@ -215,15 +215,29 @@ function Get-SwingRegime($cfg, $spyDaily) {
     if ($null -eq $ema20 -or $null -eq $ema50) { return $default }
     $last = $closes[$closes.Count - 1]
 
-    $regime = "RANGING"; $sizeMult = 0.60; $reason = ""
+    # Size multipliers may be overlaid by the AGSW learner. Classification
+    # thresholds and the VIX panic level stay at the shipped values.
+    $sizeBull = 1.0; $sizeBear = 0.75; $sizeNeutral = 0.50; $sizeRanging = 0.60
+    $vixElev = 0.60; $vixHigh = 0.40; $vixPanic = 0.25
+    if ($null -ne $cfg -and $null -ne $cfg.aggr) {
+        if ($null -ne $cfg.aggr.regime_size_bull) { try { $sizeBull = [double]$cfg.aggr.regime_size_bull } catch {} }
+        if ($null -ne $cfg.aggr.regime_size_bear) { try { $sizeBear = [double]$cfg.aggr.regime_size_bear } catch {} }
+        if ($null -ne $cfg.aggr.regime_size_neutral) { try { $sizeNeutral = [double]$cfg.aggr.regime_size_neutral } catch {} }
+        if ($null -ne $cfg.aggr.regime_size_ranging) { try { $sizeRanging = [double]$cfg.aggr.regime_size_ranging } catch {} }
+        if ($null -ne $cfg.aggr.vix_size_elevated) { try { $vixElev = [double]$cfg.aggr.vix_size_elevated } catch {} }
+        if ($null -ne $cfg.aggr.vix_size_high) { try { $vixHigh = [double]$cfg.aggr.vix_size_high } catch {} }
+        if ($null -ne $cfg.aggr.vix_size_panic) { try { $vixPanic = [double]$cfg.aggr.vix_size_panic } catch {} }
+    }
+
+    $regime = "RANGING"; $sizeMult = $sizeRanging; $reason = ""
     if ($last -gt $ema20 -and $ema20 -gt $ema50) {
-        $regime = "BULL"; $sizeMult = 1.0
+        $regime = "BULL"; $sizeMult = $sizeBull
         $reason = "SPY daily: close > EMA20 > EMA50 -- primary uptrend"
     } elseif ($last -lt $ema20 -and $ema20 -lt $ema50) {
-        $regime = "BEAR"; $sizeMult = 0.75
+        $regime = "BEAR"; $sizeMult = $sizeBear
         $reason = "SPY daily: close < EMA20 < EMA50 -- primary downtrend, shorts only"
     } elseif ($last -gt $ema50) {
-        $regime = "NEUTRAL"; $sizeMult = 0.50   # approved Opus rule: half size in NEUTRAL
+        $regime = "NEUTRAL"; $sizeMult = $sizeNeutral   # approved Opus rule: half size in NEUTRAL
         $reason = "SPY daily: above EMA50, EMAs mixed -- cautious longs"
     } else {
         $reason = "SPY daily: chopping around EMA50 -- no primary trend"
@@ -233,9 +247,9 @@ function Get-SwingRegime($cfg, $spyDaily) {
     $highVol = $false; $vixMult = 1.0
     if ($null -ne $vix) {
         $vixStr = "{0:F1}" -f $vix
-        if     ($vix -gt 40) { $vixMult = 0.25; $sizeMult *= 0.25; $highVol = $true; $reason += " | VIX=$vixStr PANIC x0.25" }
-        elseif ($vix -gt 30) { $vixMult = 0.40; $sizeMult *= 0.40; $highVol = $true; $reason += " | VIX=$vixStr HIGH x0.40" }
-        elseif ($vix -gt 25) { $vixMult = 0.60; $sizeMult *= 0.60; $highVol = $true; $reason += " | VIX=$vixStr elevated x0.60" }
+        if     ($vix -gt 40) { $vixMult = $vixPanic; $sizeMult *= $vixPanic; $highVol = $true; $reason += " | VIX=$vixStr PANIC x$vixPanic" }
+        elseif ($vix -gt 30) { $vixMult = $vixHigh; $sizeMult *= $vixHigh; $highVol = $true; $reason += " | VIX=$vixStr HIGH x$vixHigh" }
+        elseif ($vix -gt 25) { $vixMult = $vixElev; $sizeMult *= $vixElev; $highVol = $true; $reason += " | VIX=$vixStr elevated x$vixElev" }
         else                 { $reason += " | VIX=$vixStr normal" }
         $sizeMult = [Math]::Round($sizeMult, 3)
     } else { $reason += " | VIX unavailable" }

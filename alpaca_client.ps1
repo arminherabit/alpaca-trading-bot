@@ -8,6 +8,11 @@ function Load-AlpacaConfig {
     if ($c.api_key           -eq "FROM_ENV") { $c.api_key           = "$env:ALPACA_API_KEY".Trim()    }
     if ($c.api_secret        -eq "FROM_ENV") { $c.api_secret        = "$env:ALPACA_API_SECRET".Trim() }
     if ($c.anthropic_api_key -eq "FROM_ENV") { $c.anthropic_api_key = "$env:ANTHROPIC_API_KEY".Trim() }
+    # Learned AGSW parameters live in data/agsw_learned_params.json. Applied only
+    # when the learner module is loaded and learning_mode=live on paper.
+    if (Get-Command Apply-LearningOverlay -ErrorAction SilentlyContinue) {
+        $c = Apply-LearningOverlay $c
+    }
     return $c
 }
 
