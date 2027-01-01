@@ -5,8 +5,8 @@
 
   "paper_trading": true,
 
-  "//learning_mode": "Master kill switch for the AGSW bounded learner. live (default, owner 2027-01-01) = on Alpaca paper, auto-apply a parameter change that passed the evidence bar, with no per-change approval. shadow = evaluate and append the ledger only. off = skip the learner and do not apply data/agsw_learned_params.json. The learner never edits this flag or alpaca_config.json.",
-  "learning_mode": "live",
+  "//learning_mode": "Master kill switch for the AGSW bounded learner. shadow (shipped default after the 2027-01-01 review) = evaluate and append the ledger only. live = on Alpaca paper, auto-apply a change that passed the evidence bar. Only the exact strings live and shadow are honored; missing, blank, or any other value resolves to off and writes LEARNING_MODE_INVALID. A missing or false paper_trading flag blocks applying. The learner never edits this flag or alpaca_config.json.",
+  "learning_mode": "shadow",
 
   "scan_mode":     "swing",
   "hold_days_max": 12,
