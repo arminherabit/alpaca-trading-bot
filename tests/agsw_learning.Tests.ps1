@@ -313,3 +313,46 @@ Describe 'No-edge Monte Carlo' {
         Write-Host ("Monte Carlo false-change rate: {0:P1} ({1}/{2})" -f $rate, $falseChanges, $trials)
     }
 }
+
+Describe 'PR #29 state migration' {
+    It 'runs the bot entry point on the old state file, including the market-closed path, without the hashtable cast error' {
+        $dir = Use-LearnDrive
+        $legacy = @'
+{
+  "processed_ids": [
+    "journal|PLTR|10/27/2026 14:30:36|10/30/2026 17:50:20",
+    "dry_shadow|AEHL|10/14/2026 14:10:30|STOP"
+  ],
+  "active_change": null,
+  "last_eval_at": "2027-01-01T16:47:53.383011Z"
+}
+'@
+        $legacy | Set-Content (Join-Path $dir 'data/learning_state.json')
+        Copy-Item (Join-Path $script:Root 'alpaca_journal.json') (Join-Path $dir 'alpaca_journal.json')
+        Copy-Item (Join-Path $script:Root 'alpaca_state.json') (Join-Path $dir 'alpaca_state.json')
+        $journalBefore = Get-Content (Join-Path $dir 'alpaca_journal.json') -Raw
+        $cfg = $script:Cfg | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+        $cfg.learning_mode = 'shadow'
+        $cfg.paper_trading = $true
+        $script:LearningBarsBySymbol = @{}
+
+        { Invoke-LearningCycle $cfg $null } | Should -Not -Throw
+
+        (Get-Content (Join-Path $dir 'alpaca_journal.json') -Raw) | Should -Be $journalBefore
+        $migrated = Get-Content (Join-Path $dir 'data/learning_state.json') -Raw | ConvertFrom-Json
+        [int]$migrated.rules_version | Should -Be 2
+        @($migrated.processed_ids | Where-Object { $_ -like 'journal|PLTR|*' }).Count | Should -BeGreaterThan 0
+        @($migrated.processed_ids | Where-Object { $_ -like 'dry_shadow|AEHL|*' }).Count | Should -BeGreaterThan 0
+        $migrated.last_eval_at | Should -Not -BeNullOrEmpty
+        $overlay = Get-Content (Join-Path $dir 'data/agsw_learned_params.json') -Raw | ConvertFrom-Json
+        @($overlay.params.PSObject.Properties.Name) | Should -BeNullOrEmpty
+
+        { Invoke-LearningCycle $cfg $null } | Should -Not -Throw
+
+        $bot = Get-Content (Join-Path $script:Root 'alpaca_bot.ps1') -Raw
+        $learnAt = $bot.IndexOf('Invoke-LearningCycle $cfg $state')
+        $closedAt = $bot.IndexOf('Market closed -- waiting.')
+        $learnAt | Should -BeGreaterThan 0
+        $closedAt | Should -BeGreaterThan $learnAt
+    }
+}

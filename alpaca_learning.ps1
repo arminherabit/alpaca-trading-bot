@@ -500,6 +500,23 @@ function Test-LearningExcludedTrade($symbol, $openedAt) {
     return $false
 }
 
+function ConvertTo-LearningIdStamp($value) {
+    $utc = ConvertTo-LearningUtc $value
+    if ($null -eq $utc) { return [string]$value }
+    return $utc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+
+function ConvertTo-LearningCanonicalId([string]$id) {
+    $parts = @([string]$id -split '\|')
+    if ($parts.Count -lt 3) { return [string]$id }
+    $stamp = ConvertTo-LearningIdStamp $parts[2]
+    if ($parts.Count -ge 4 -and $parts[0] -eq "journal") {
+        $closed = ConvertTo-LearningIdStamp $parts[3]
+        return ("journal|{0}|{1}|{2}" -f $parts[1], $stamp, $closed)
+    }
+    return ("{0}|{1}|{2}|{3}" -f $parts[0], $parts[1], $stamp, $parts[3])
+}
+
 function ConvertTo-LearningUtc($value) {
     if ($null -eq $value -or [string]$value -eq "") { return $null }
     try {
@@ -558,7 +575,7 @@ function Get-LearningSamples {
             $opened = ConvertTo-LearningUtc $row.opened_at
             $strat = ([string]$row.strategy).ToUpperInvariant()
             if ($strat -eq "PYRA") { continue }
-            $id = "journal|{0}|{1}|{2}" -f $row.symbol, $row.opened_at, $row.closed_at
+            $id = "journal|{0}|{1}|{2}" -f $row.symbol, (ConvertTo-LearningIdStamp $row.opened_at), (ConvertTo-LearningIdStamp $row.closed_at)
             $out += New-LearningSample $id $row.symbol $row.r_multiple $row.regime $row.confidence $strat $row.opened_at $row.closed_at "journal" $row.side $row.entry $row.stop $row.exit $row.risk_usd
         }
     }
@@ -576,7 +593,7 @@ function Get-LearningSamples {
                 if (Test-LearningExcludedTrade $sym $sh.opened_at) { continue }
                 $r = Get-LearningShadowR $sh
                 if ($null -eq $r) { continue }
-                $id = "{0}|{1}|{2}|{3}" -f $pair.Source, $sym, $sh.opened_at, $sh.exit_reason
+                $id = "{0}|{1}|{2}|{3}" -f $pair.Source, $sym, (ConvertTo-LearningIdStamp $sh.opened_at), $sh.exit_reason
                 $out += New-LearningSample $id $sym $r $sh.regime $sh.confidence $sh.strategy $sh.opened_at $sh.closed_at $pair.Source $sh.side $sh.entry $sh.stop $sh.exit $sh.risk_usd
             }
         }
@@ -978,18 +995,44 @@ function Set-LearningRuntimeDefaults($cfg) {
     }
 }
 
-function Get-LearningLockMap($state) {
+function Get-LearningCountMap($value) {
+    # Hashtable.PSObject.Properties includes Keys, and [int] on that collection
+    # throws. Read dictionary entries directly, and skip adapter metadata.
     $map = @{}
-    if ($null -eq $state -or $null -eq $state.locks) { return $map }
-    if ($state.locks -is [hashtable]) {
-        foreach ($k in @($state.locks.Keys)) { $map[[string]$k] = [int]$state.locks[$k] }
+    if ($null -eq $value) { return $map }
+    if ($value -is [hashtable] -or $value -is [System.Collections.IDictionary]) {
+        foreach ($k in @($value.Keys)) {
+            try { $map[[string]$k] = [int]$value[$k] } catch {}
+        }
         return $map
     }
-    foreach ($p in @($state.locks.PSObject.Properties)) {
-        if ($p.Name -in @("Count", "Keys", "Values", "IsFixedSize", "IsReadOnly", "IsSynchronized", "SyncRoot")) { continue }
+    foreach ($p in @($value.PSObject.Properties)) {
+        if ($p.MemberType -ne "NoteProperty") { continue }
         try { $map[[string]$p.Name] = [int]$p.Value } catch {}
     }
     return $map
+}
+
+function Get-LearningLockMap($state) {
+    if ($null -eq $state) { return @{} }
+    return (Get-LearningCountMap $state.locks)
+}
+
+# PR #29 state has processed_ids, active_change, and last_eval_at only.
+# Add the PR #30 fields and keep the existing history.
+function Update-LearningStateSchema($state) {
+    if ($null -eq $state) { $state = Read-LearningState }
+    if ($null -eq $state.processed_ids) {
+        $state | Add-Member -NotePropertyName processed_ids -NotePropertyValue @() -Force
+    }
+    if ($null -eq $state.rules_version -or [int]$state.rules_version -ne $script:LearningRulesVersion) {
+        $state | Add-Member -NotePropertyName rules_version -NotePropertyValue $script:LearningRulesVersion -Force
+    }
+    $counts = Get-LearningCountMap $state.eval_counts
+    $state | Add-Member -NotePropertyName eval_counts -NotePropertyValue $counts -Force
+    $locks = Get-LearningCountMap $state.locks
+    $state | Add-Member -NotePropertyName locks -NotePropertyValue $locks -Force
+    return $state
 }
 
 function Invoke-LearningRollback($cfg, $samples, $state, [string]$mode) {
@@ -1083,14 +1126,9 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
     $mode = $decision.Mode
     if ($mode -eq "off") { return $cfg }
     if ($null -eq $samples) { $samples = @(Get-LearningSamples) }
-    $learnState = Read-LearningState
-    if ($null -eq $learnState.rules_version -or [int]$learnState.rules_version -ne $script:LearningRulesVersion) {
-        $learnState | Add-Member -NotePropertyName rules_version -NotePropertyValue $script:LearningRulesVersion -Force
-        $learnState | Add-Member -NotePropertyName eval_counts -NotePropertyValue @{} -Force
-        $learnState.processed_ids = @()
-    }
-    $processed = @($learnState.processed_ids | ForEach-Object { [string]$_ })
-    $ids = @($samples | ForEach-Object { [string]$_.Id })
+    $learnState = Update-LearningStateSchema (Read-LearningState)
+    $processed = @($learnState.processed_ids | ForEach-Object { ConvertTo-LearningCanonicalId ([string]$_) })
+    $ids = @($samples | ForEach-Object { ConvertTo-LearningCanonicalId ([string]$_.Id) })
     $newIds = @($ids | Where-Object { $processed -notcontains $_ })
 
     $learnState = Invoke-LearningRollback $cfg $samples $learnState $mode
@@ -1106,7 +1144,7 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
     }
 
     if ($newIds.Count -eq 0) {
-        $learnState.processed_ids = $ids
+        $learnState.processed_ids = @(@($processed) + @($ids) | Select-Object -Unique)
         Write-LearningJson $script:LearningStatePath $learnState
         return $cfg
     }
@@ -1114,7 +1152,7 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
     # An active change is still inside its rollback window: record the closes,
     # do not stack another apply.
     if ($null -ne $learnState.active_change) {
-        $learnState.processed_ids = $ids
+        $learnState.processed_ids = @(@($processed) + @($ids) | Select-Object -Unique)
         $learnState.last_eval_at = (Get-Date).ToUniversalTime().ToString("o")
         Write-LearningJson $script:LearningStatePath $learnState
         return $cfg
@@ -1136,10 +1174,7 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
     $moves = @(Get-LearningProposedMoves $cfg $overlay)
     $best = $null
     $bestEvidence = $null
-    $evalCounts = @{}
-    if ($learnState.eval_counts) {
-        foreach ($p in @($learnState.eval_counts.PSObject.Properties)) { $evalCounts[$p.Name] = [int]$p.Value }
-    }
+    $evalCounts = Get-LearningCountMap $learnState.eval_counts
     $locks = Get-LearningLockMap $learnState
     foreach ($move in $moves) {
         if ($rolled -and $move.Name -eq $rolled) {
@@ -1211,7 +1246,7 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
         Write-Host ("  [LEARN] no candidate passed the evidence bar ({0} new close(s), mode={1})" -f $newIds.Count, $mode) -ForegroundColor DarkGray
     }
 
-    $learnState.processed_ids = $ids
+    $learnState.processed_ids = @(@($processed) + @($ids) | Select-Object -Unique)
     $learnState.last_eval_at = (Get-Date).ToUniversalTime().ToString("o")
     Write-LearningJson $script:LearningStatePath $learnState
     return $cfg
