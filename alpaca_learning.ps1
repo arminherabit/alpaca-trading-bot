@@ -1,25 +1,39 @@
 # alpaca_learning.ps1 -- bounded self-learning loop for Opus Aggressive Swing (AGSW).
 #
 # Cadence: after closed trades are synced (journal) and again after the AGSW
-# cycle (shadow books). A cycle with no new qualifying close does nothing.
+# cycle (shadow books). A parameter is evaluated only when it has 30 new
+# affected closes since its last evaluation.
 # learning_mode (alpaca_config.json):
-#   live   -- default. On Alpaca paper, a candidate that passes the evidence
-#             bar is written to data/agsw_learned_params.json and used from the
-#             next config load. No per-change approval.
-#   shadow -- evaluate and ledger only; the overlay is not applied.
+#   shadow -- shipped default. Evaluate and ledger only; the overlay is not applied.
+#   live   -- on Alpaca paper only, a candidate that passes the evidence bar
+#             is written to data/agsw_learned_params.json.
 #   off    -- skip the learner. Learned values are not applied.
-# Absent or unknown learning_mode is treated as live.
+# Only the exact strings live and shadow are honored. Missing, blank, or any
+# other value resolves to off and writes LEARNING_MODE_INVALID.
+# A missing or false paper_trading flag blocks applying.
 #
-# Evidence bar before a change is applied (same bootstrap as
-# tools/eval_setups_first.ps1: resample with replacement, 2.5/97.5 percentile):
-#   - at least 30 qualifying closed trades (journal or shadow/counterfactual)
-#   - bootstrap 95% CI of the improvement in R entirely above zero
+# Evidence bar (bootstrap resample with replacement; 99.75% interval uses the
+# 0.125 and 99.875 percentiles):
+#   - at least 30 closed trades the candidate actually changes
+#   - long and short evidence are scored separately
+#   - the 99.75% interval of the improvement in R is entirely above zero
 #   - candidate mean R beats the random-selection baseline
 # One parameter moves per evaluation, and only by that parameter's step.
 #
-# Rollback: after a live apply, the next 10 qualifying closes are compared
-# with the pre-change baseline mean R. If that mean is lower, the overlay
-# value is reverted and LEARNING_CHANGE_ROLLED_BACK is written.
+# Rollback: once 30 affected trades have closed after an apply, replay the old
+# and new values on those same trades. If the new value's mean R is worse,
+# revert it and lock that parameter for 30 closes. That parameter is not
+# applied again in the rollback cycle.
+#
+# Excluded from the sample:
+#   - any trade opened before the 2026-10-27 AGSW go-live, including the
+#     AEHL dry-shadow row opened 2026-10-14
+#   - the five closes whose journal rows were orphaned or force-sold by the
+#     2026-12-07 API outage: RKT (closed 2026-12-07), MSFT (2026-12-08),
+#     OXY (2026-12-11), ABBV (2026-12-15), GOOGL (2026-12-21).
+#     GLD, SOXX, UNH and BAC were orphaned that day and are still open, so
+#     they are not closed-trade exclusions. MS closed 2026-12-09 is not in
+#     the repair tool's 2026-12-07 orphan list.
 #
 # This module never places, modifies, or cancels orders. It does not edit
 # alpaca_config.json. Hard limits below are refused even if the overlay file
@@ -36,10 +50,16 @@ $script:LearningSetupsShadowPath = Join-Path $PSScriptRoot "data/setups_first_sh
 $script:LearningScreenerLogPath = Join-Path $PSScriptRoot "data/screener_scores.jsonl"
 $script:LearningSince = "2026-10-27T00:00:00Z"
 $script:LearningMinSample = 30
-$script:LearningRollbackN = 10
-$script:LearningBootstrap = 1000
+$script:LearningEvalEvery = 30
+$script:LearningRollbackN = 30
+$script:LearningLockCloses = 30
+$script:LearningBootstrap = 2000
 $script:LearningSeed = 31
 $script:LearningBarsBySymbol = $null
+$script:LearningRulesVersion = 2
+# Two-sided 99.75% interval.
+$script:LearningCiLoQ = 0.00125
+$script:LearningCiHiQ = 0.99875
 
 function Set-LearningPaths {
     param(
@@ -64,33 +84,43 @@ function Set-LearningPaths {
     if ($ScreenerLogPath) { $script:LearningScreenerLogPath = $ScreenerLogPath }
 }
 
-function Get-LearningMode($cfg) {
+function Get-LearningModeDecision($cfg) {
+    $present = $false
     $raw = $null
-    if ($null -ne $cfg -and $null -ne $cfg.learning_mode) { $raw = [string]$cfg.learning_mode }
-    $m = if ($raw) { $raw.Trim().ToLowerInvariant() } else { "live" }
-    if ($m -in @("off", "shadow", "live")) { return $m }
-    return "live"
+    if ($null -ne $cfg -and $null -ne $cfg.PSObject -and ($cfg.PSObject.Properties.Name -contains "learning_mode")) {
+        $present = $true
+        if ($null -ne $cfg.learning_mode) { $raw = [string]$cfg.learning_mode }
+    } elseif ($null -ne $cfg -and $null -ne $cfg.learning_mode) {
+        $present = $true
+        $raw = [string]$cfg.learning_mode
+    }
+    if ($present -and $raw -ceq "live") { return [pscustomobject]@{ Mode = "live"; Raw = $raw; Invalid = $false } }
+    if ($present -and $raw -ceq "shadow") { return [pscustomobject]@{ Mode = "shadow"; Raw = $raw; Invalid = $false } }
+    if ($present -and $raw -ceq "off") { return [pscustomobject]@{ Mode = "off"; Raw = $raw; Invalid = $false } }
+    $shown = if (-not $present) { "<missing>" } elseif ($null -eq $raw) { "<null>" } else { $raw }
+    return [pscustomobject]@{ Mode = "off"; Raw = $shown; Invalid = $true }
+}
+
+function Get-LearningMode($cfg) {
+    return (Get-LearningModeDecision $cfg).Mode
+}
+
+function Test-LearningPaperOn($cfg) {
+    if ($null -eq $cfg) { return $false }
+    if ($null -eq $cfg.PSObject -or -not ($cfg.PSObject.Properties.Name -contains "paper_trading")) { return $false }
+    if ($cfg.paper_trading -is [bool]) { return [bool]$cfg.paper_trading }
+    return $false
 }
 
 # Parameters the learner may move. Step is the most one update may change.
 # Min/Max are absolute rails. Base is the shipped value when the overlay is empty.
 function Get-LearningTunableCatalog {
     return @(
-        [pscustomobject]@{ Name = "aggr.max_risk_pct"; Base = 1.75; Step = 0.10; Min = 1.00; Max = 2.00; Kind = "size" }
-        [pscustomobject]@{ Name = "aggr.call_premium_pct"; Base = 1.00; Step = 0.10; Min = 0.50; Max = 1.50; Kind = "size" }
         [pscustomobject]@{ Name = "aggr.dummy_tp_r"; Base = 3.50; Step = 0.25; Min = 3.00; Max = 4.50; Kind = "target" }
         [pscustomobject]@{ Name = "aggr.swing_stop_atr_mult"; Base = 2.00; Step = 0.10; Min = 1.50; Max = 2.50; Kind = "stop" }
-        [pscustomobject]@{ Name = "aggr.max_extension_atr"; Base = 3.00; Step = 0.25; Min = 2.00; Max = 4.00; Kind = "filter" }
-        [pscustomobject]@{ Name = "entry_min_stop_atr"; Base = 0.50; Step = 0.05; Min = 0.35; Max = 0.75; Kind = "stop" }
-        [pscustomobject]@{ Name = "aggr.conf_floor_bull"; Base = 70; Step = 2; Min = 60; Max = 85; Kind = "filter" }
-        [pscustomobject]@{ Name = "aggr.conf_floor_neutral"; Base = 80; Step = 2; Min = 70; Max = 90; Kind = "filter" }
-        [pscustomobject]@{ Name = "aggr.regime_size_bull"; Base = 1.00; Step = 0.05; Min = 0.80; Max = 1.00; Kind = "regime" }
-        [pscustomobject]@{ Name = "aggr.regime_size_neutral"; Base = 0.50; Step = 0.05; Min = 0.25; Max = 0.70; Kind = "regime" }
-        [pscustomobject]@{ Name = "aggr.regime_size_bear"; Base = 0.75; Step = 0.05; Min = 0.40; Max = 0.90; Kind = "regime" }
-        [pscustomobject]@{ Name = "aggr.regime_size_ranging"; Base = 0.60; Step = 0.05; Min = 0.30; Max = 0.80; Kind = "regime" }
-        [pscustomobject]@{ Name = "aggr.vix_size_elevated"; Base = 0.60; Step = 0.05; Min = 0.40; Max = 0.80; Kind = "regime" }
-        [pscustomobject]@{ Name = "aggr.vix_size_high"; Base = 0.40; Step = 0.05; Min = 0.25; Max = 0.60; Kind = "regime" }
-        [pscustomobject]@{ Name = "aggr.vix_size_panic"; Base = 0.25; Step = 0.05; Min = 0.15; Max = 0.40; Kind = "regime" }
+        [pscustomobject]@{ Name = "aggr.max_extension_atr"; Base = 3.00; Step = 0.25; Min = 2.00; Max = 3.00; Kind = "filter" }
+        [pscustomobject]@{ Name = "aggr.conf_floor_bull"; Base = 70; Step = 2; Min = 70; Max = 85; Kind = "filter" }
+        [pscustomobject]@{ Name = "aggr.conf_floor_neutral"; Base = 80; Step = 2; Min = 80; Max = 90; Kind = "filter" }
         [pscustomobject]@{ Name = "score.S020"; Base = 0.50; Step = 0.10; Min = 0.20; Max = 0.80; Kind = "score" }
         [pscustomobject]@{ Name = "score.S021_extreme"; Base = 3.00; Step = 0.20; Min = 2.00; Max = 4.00; Kind = "score" }
         [pscustomobject]@{ Name = "score.S021_high"; Base = 2.00; Step = 0.20; Min = 1.20; Max = 2.80; Kind = "score" }
@@ -132,7 +162,11 @@ function Get-LearningFrozenKeys {
         "aggr.short_entry_mode", "aggr.leveraged_block_extra_mode", "aggr.movers_mode",
         "aggr.setups_first_mode", "aggr.flip_be_mode", "aggr.ranging_long_block_mode",
         "aggr.avg_r_sizing_enabled", "aggr.enabled", "aggr.dry_run",
-        "paper_trading", "pyramiding_enabled"
+        "paper_trading", "pyramiding_enabled",
+        "aggr.max_risk_pct", "aggr.call_premium_pct",
+        "aggr.regime_size_bull", "aggr.regime_size_neutral", "aggr.regime_size_bear", "aggr.regime_size_ranging",
+        "aggr.vix_size_elevated", "aggr.vix_size_high", "aggr.vix_size_panic",
+        "entry_min_stop_atr"
     )
 }
 
@@ -238,14 +272,52 @@ function Get-LearningBootstrapDiff($pairs, [int]$n, [int]$seed) {
     }
     $sorted = @($diffs | Sort-Object)
     if ($sorted.Count -eq 0) { return $null }
-    $lo = $sorted[[int][Math]::Floor(0.025 * ($sorted.Count - 1))]
-    $hi = $sorted[[int][Math]::Floor(0.975 * ($sorted.Count - 1))]
+    $lo = $sorted[[int][Math]::Floor($script:LearningCiLoQ * ($sorted.Count - 1))]
+    $hi = $sorted[[int][Math]::Floor($script:LearningCiHiQ * ($sorted.Count - 1))]
     return [pscustomobject]@{ Lo = $lo; Hi = $hi; Mean = (Get-LearningMean $diffs) }
 }
 
 # $pairsImprove: @{A=candidate R; B=baseline R}
 # $pairsRandom:  @{A=candidate R; B=random-baseline R}
-function Test-LearningEvidenceBar($pairsImprove, $pairsRandom, [int]$minSample = 30, [int]$bootstrap = 1000, [int]$seed = 31) {
+function Get-LearningSideKey($side) {
+    $s = ([string]$side).Trim().ToLowerInvariant()
+    if ($s -in @("sell", "short")) { return "short" }
+    return "long"
+}
+
+# Long and short evidence stay separate. A side with any affected trades must
+# itself clear the 30-trade bar. Sides are never pooled to reach 30.
+function Test-LearningEvidenceBySide($pairsImprove, $pairsRandom, [int]$minSample = 30, [int]$bootstrap = 2000, [int]$seed = 31) {
+    $imp = @($pairsImprove)
+    $rnd = @($pairsRandom)
+    if ($imp.Count -eq 0) {
+        return (Test-LearningEvidenceBar @() @() $minSample $bootstrap $seed)
+    }
+    $sides = @($imp | ForEach-Object { Get-LearningSideKey $_.Side } | Select-Object -Unique)
+    $worst = $null
+    foreach ($side in $sides) {
+        $si = @($imp | Where-Object { (Get-LearningSideKey $_.Side) -eq $side })
+        $sr = @($rnd | Where-Object { (Get-LearningSideKey $_.Side) -eq $side })
+        $ev = Test-LearningEvidenceBar $si $sr $minSample $bootstrap $seed
+        if (-not $ev.Pass) { return $ev }
+        if ($null -eq $worst -or [double]$ev.Diff -lt [double]$worst.Diff) { $worst = $ev }
+    }
+    $worst.N = $imp.Count
+    return $worst
+}
+
+function Compare-LearningSizedR([double[]]$r, [double]$oldSize, [double]$newSize) {
+    # Size changes are judged by new size versus old size, not by mean R > 0.
+    $old = @($r | ForEach-Object { [double]$_ * $oldSize })
+    $new = @($r | ForEach-Object { [double]$_ * $newSize })
+    return [pscustomobject]@{
+        MeanOld = (Get-LearningMean $old)
+        MeanNew = (Get-LearningMean $new)
+        Diff = ((Get-LearningMean $new) - (Get-LearningMean $old))
+    }
+}
+
+function Test-LearningEvidenceBar($pairsImprove, $pairsRandom, [int]$minSample = 30, [int]$bootstrap = 2000, [int]$seed = 31) {
     $imp = @($pairsImprove)
     $rnd = @($pairsRandom)
     $n = $imp.Count
@@ -404,6 +476,30 @@ function Get-LearningEtDate {
     } catch { return [datetime]::UtcNow.ToString("yyyy-MM-dd") }
 }
 
+function Get-LearningOutageExclusions {
+    # Closed trades whose exits were corrupted or force-booked by the 2026-12-07 outage.
+    return @(
+        "RKT|2026-12-02",
+        "MSFT|2026-12-03",
+        "OXY|2026-11-17",
+        "ABBV|2026-12-02",
+        "GOOGL|2026-11-16"
+    )
+}
+
+function Test-LearningExcludedTrade($symbol, $openedAt) {
+    $opened = ConvertTo-LearningUtc $openedAt
+    $since = ConvertTo-LearningUtc $script:LearningSince
+    if ($null -eq $opened) { return $true }
+    if ($since -and $opened -lt $since) { return $true }
+    $day = $opened.ToString("yyyy-MM-dd")
+    $key = "{0}|{1}" -f ([string]$symbol).ToUpperInvariant(), $day
+    foreach ($ex in @(Get-LearningOutageExclusions)) {
+        if ($ex -eq $key) { return $true }
+    }
+    return $false
+}
+
 function ConvertTo-LearningUtc($value) {
     if ($null -eq $value -or [string]$value -eq "") { return $null }
     try {
@@ -458,8 +554,8 @@ function Get-LearningSamples {
         foreach ($row in @($journal.closed)) {
             if ($null -eq $row -or $null -eq $row.r_multiple) { continue }
             if (($null -ne $row.excluded_from_results -and [bool]$row.excluded_from_results) -or ($null -ne $row.retired -and [bool]$row.retired)) { continue }
+            if (Test-LearningExcludedTrade $row.symbol $row.opened_at) { continue }
             $opened = ConvertTo-LearningUtc $row.opened_at
-            if ($null -eq $opened -or ($since -and $opened -lt $since)) { continue }
             $strat = ([string]$row.strategy).ToUpperInvariant()
             if ($strat -eq "PYRA") { continue }
             $id = "journal|{0}|{1}|{2}" -f $row.symbol, $row.opened_at, $row.closed_at
@@ -476,9 +572,10 @@ function Get-LearningSamples {
                 if ($null -eq $sh) { continue }
                 if ($null -ne $sh.excluded_from_results -and [bool]$sh.excluded_from_results) { continue }
                 if ([string]$sh.exit_reason -eq "UNFILLED" -or [string]$sh.exit_reason -like "RETIRED*") { continue }
+                $sym = if ($sh.sym) { $sh.sym } else { $sh.symbol }
+                if (Test-LearningExcludedTrade $sym $sh.opened_at) { continue }
                 $r = Get-LearningShadowR $sh
                 if ($null -eq $r) { continue }
-                $sym = if ($sh.sym) { $sh.sym } else { $sh.symbol }
                 $id = "{0}|{1}|{2}|{3}" -f $pair.Source, $sym, $sh.opened_at, $sh.exit_reason
                 $out += New-LearningSample $id $sym $r $sh.regime $sh.confidence $sh.strategy $sh.opened_at $sh.closed_at $pair.Source $sh.side $sh.entry $sh.stop $sh.exit $sh.risk_usd
             }
@@ -493,6 +590,7 @@ function Get-LearningJournalRMap {
     if (-not $journal) { return $map }
     foreach ($row in @($journal.closed)) {
         if ($null -eq $row -or -not $row.symbol -or $null -eq $row.r_multiple) { continue }
+        if (Test-LearningExcludedTrade $row.symbol $row.opened_at) { continue }
         $day = ""
         try { $day = ([datetime]::Parse([string]$row.opened_at)).ToString("yyyy-MM-dd") } catch { continue }
         $key = "{0}|{1}" -f $day, ([string]$row.symbol).ToUpperInvariant()
@@ -589,116 +687,81 @@ function Get-LearningCandidatePairs($cfg, $samples, [string]$name, [double]$befo
             $kB = "{0}|{1}" -f $day, $baseSym
             $kR = "{0}|{1}" -f $day, $randSym
             if (-not $rMap.ContainsKey($kA) -or -not $rMap.ContainsKey($kB) -or -not $rMap.ContainsKey($kR)) { continue }
-            $improve += [pscustomobject]@{ A = [double]$rMap[$kA]; B = [double]$rMap[$kB] }
-            $random += [pscustomobject]@{ A = [double]$rMap[$kA]; B = [double]$rMap[$kR] }
+            if ($pick.Sym -eq $baseSym) { continue }
+            $side = "buy"
+            $picked = @($valid | Where-Object { ([string]$_.sym).ToUpperInvariant() -eq $pick.Sym })[0]
+            if ($picked -and $picked.side) { $side = [string]$picked.side }
+            $improve += [pscustomobject]@{ A = [double]$rMap[$kA]; B = [double]$rMap[$kB]; Side = $side }
+            $random += [pscustomobject]@{ A = [double]$rMap[$kA]; B = [double]$rMap[$kR]; Side = $side }
         }
         return [pscustomobject]@{ Improve = $improve; Random = $random; Reason = "score" }
     }
 
     if ($spec.Kind -eq "filter" -and ($name -eq "aggr.conf_floor_bull" -or $name -eq "aggr.conf_floor_neutral")) {
+        # Tightening only. Affected trades are those the new floor drops.
+        # Candidate R is 0 (not taken). Improvement is 0 - realized R.
+        if ($after -le $before) {
+            return [pscustomobject]@{ Improve = @(); Random = @(); Reason = "loosening_not_learnable" }
+        }
         $regimeWanted = if ($name -eq "aggr.conf_floor_bull") { "BULL" } else { $null }
         $pool = @($samples | Where-Object {
             if ($regimeWanted) { ([string]$_.Regime).ToUpperInvariant() -eq "BULL" }
             else { ([string]$_.Regime).ToUpperInvariant() -ne "BULL" }
         })
-        $kept = @($pool | Where-Object { [int]$_.Confidence -ge [int][Math]::Round($after) })
-        $baseKept = @($pool | Where-Object { [int]$_.Confidence -ge [int][Math]::Round($before) })
-        foreach ($s in $kept) {
-            $improve += [pscustomobject]@{ A = [double]$s.R; B = [double]$s.R }
-        }
-        # Improvement is kept-set mean vs the current-policy kept set, paired by
-        # repeating the baseline mean onto each kept trade so the bootstrap sees
-        # the candidate sample. Random baseline: a same-size random subset of the pool.
-        $baseMean = Get-LearningMean @($baseKept | ForEach-Object { $_.R })
-        $improve = @()
-        if ($null -ne $baseMean) {
-            foreach ($s in $kept) { $improve += [pscustomobject]@{ A = [double]$s.R; B = [double]$baseMean } }
-        }
+        $dropped = @($pool | Where-Object {
+            [int]$_.Confidence -ge [int][Math]::Round($before) -and [int]$_.Confidence -lt [int][Math]::Round($after)
+        })
         $ordered = @($pool | Sort-Object Id)
-        if ($ordered.Count -gt 0 -and $kept.Count -gt 0) {
-            for ($i = 0; $i -lt $kept.Count; $i++) {
-                $idx = Get-LearningRandomIndex $ordered.Count ("{0}|{1}|{2}" -f $name, $after, $i)
-                $random += [pscustomobject]@{ A = [double]$kept[$i].R; B = [double]$ordered[$idx].R }
+        for ($i = 0; $i -lt $dropped.Count; $i++) {
+            $s = $dropped[$i]
+            $improve += [pscustomobject]@{ A = 0.0; B = [double]$s.R; Side = [string]$s.Side }
+            if ($ordered.Count -gt 0) {
+                $idx = Get-LearningRandomIndex $ordered.Count ("{0}|{1}|{2}" -f $name, $after, $s.Id)
+                # Skip-benefit of the rule versus skipping a random trade from the same pool.
+                $random += [pscustomobject]@{ A = (0.0 - [double]$s.R); B = (0.0 - [double]$ordered[$idx].R); Side = [string]$s.Side }
             }
         }
         return [pscustomobject]@{ Improve = $improve; Random = $random; Reason = "filter" }
     }
 
     if ($spec.Kind -eq "filter" -and $name -eq "aggr.max_extension_atr") {
-        # Journal reason carries "ext X.XX ATR" for breakouts. Tightening the gate
-        # drops extended breakouts; loosening cannot be replayed without the scan.
-        $kept = @()
-        $baseKept = @()
-        foreach ($s in @($samples)) {
-            $ext = $null
-            # Samples do not store reason; fall back to treating every sample as kept
-            # when extension is unknown. Unknown extension stays in both sets.
-            $kept += $s
-            $baseKept += $s
+        # Tightening only. Affected = breakouts the new gate drops.
+        if ($after -ge $before) {
+            return [pscustomobject]@{ Improve = @(); Random = @(); Reason = "loosening_not_learnable" }
         }
-        # Without per-trade extension on the sample, this candidate cannot show a
-        # different kept set. Mark insufficient by returning the raw sample as a
-        # zero-improvement pair only when we later see extension on the journal.
         $journal = Read-LearningJson $script:LearningJournalPath
         $improve = @()
         $random = @()
         $parsed = @()
         if ($journal) {
             foreach ($row in @($journal.closed)) {
+                if (Test-LearningExcludedTrade $row.symbol $row.opened_at) { continue }
                 $reason = [string]$row.reason
                 if ($reason -notmatch 'ext ([0-9.]+) ATR') { continue }
-                $ext = [double]$Matches[1]
                 if ($null -eq $row.r_multiple) { continue }
-                $opened = ConvertTo-LearningUtc $row.opened_at
-                $since = ConvertTo-LearningUtc $script:LearningSince
-                if ($null -eq $opened -or ($since -and $opened -lt $since)) { continue }
-                $parsed += [pscustomobject]@{ R = [double]$row.r_multiple; Ext = $ext; Id = "{0}|{1}" -f $row.symbol, $row.opened_at }
+                $parsed += [pscustomobject]@{
+                    R = [double]$row.r_multiple
+                    Ext = [double]$Matches[1]
+                    Id = "{0}|{1}" -f $row.symbol, $row.opened_at
+                    Side = [string]$row.side
+                }
             }
         }
-        $baseKept = @($parsed | Where-Object { $_.Ext -le $before })
-        $kept = @($parsed | Where-Object { $_.Ext -le $after })
-        $baseMean = Get-LearningMean @($baseKept | ForEach-Object { $_.R })
-        if ($null -ne $baseMean) {
-            foreach ($s in $kept) { $improve += [pscustomobject]@{ A = [double]$s.R; B = [double]$baseMean } }
-        }
+        $dropped = @($parsed | Where-Object { $_.Ext -le $before -and $_.Ext -gt $after })
         $ordered = @($parsed | Sort-Object Id)
-        for ($i = 0; $i -lt $kept.Count; $i++) {
-            if ($ordered.Count -eq 0) { break }
-            $idx = Get-LearningRandomIndex $ordered.Count ("ext|{0}|{1}" -f $after, $i)
-            $random += [pscustomobject]@{ A = [double]$kept[$i].R; B = [double]$ordered[$idx].R }
+        for ($i = 0; $i -lt $dropped.Count; $i++) {
+            $s = $dropped[$i]
+            $improve += [pscustomobject]@{ A = 0.0; B = [double]$s.R; Side = $s.Side }
+            if ($ordered.Count -gt 0) {
+                $idx = Get-LearningRandomIndex $ordered.Count ("ext|{0}|{1}" -f $after, $s.Id)
+                $random += [pscustomobject]@{ A = (0.0 - [double]$s.R); B = (0.0 - [double]$ordered[$idx].R); Side = $s.Side }
+            }
         }
         return [pscustomobject]@{ Improve = $improve; Random = $random; Reason = "extension" }
     }
 
     if ($spec.Kind -eq "regime" -or $spec.Kind -eq "size") {
-        $metric = {
-            param($sample, $value, $paramName)
-            $mult = 1.0
-            if ($paramName -eq "aggr.max_risk_pct" -or $paramName -eq "aggr.call_premium_pct") {
-                $mult = [double]$value
-            } elseif ($paramName -like "aggr.regime_size_*") {
-                $want = $paramName.Substring("aggr.regime_size_".Length).ToUpperInvariant()
-                if (([string]$sample.Regime).ToUpperInvariant() -eq $want) { $mult = [double]$value }
-                else { $mult = 1.0 }
-            } elseif ($paramName -like "aggr.vix_size_*") {
-                $mult = [double]$value
-            }
-            return ([double]$sample.R * $mult)
-        }
-        foreach ($s in @($samples)) {
-            $a = & $metric $s $after $name
-            $b = & $metric $s $before $name
-            $improve += [pscustomobject]@{ A = $a; B = $b }
-        }
-        # Random baseline: a random feasible value of the same parameter, seeded.
-        $randVal = [double]$spec.Min + ((Get-LearningRandomIndex 1000 ("rand|{0}|{1}" -f $name, $after)) / 999.0) * ([double]$spec.Max - [double]$spec.Min)
-        if ([Math]::Abs($randVal - $before) -lt 1e-9) { $randVal = [double]$spec.Min }
-        foreach ($s in @($samples)) {
-            $a = & $metric $s $after $name
-            $b = & $metric $s $randVal $name
-            $random += [pscustomobject]@{ A = $a; B = $b }
-        }
-        return [pscustomobject]@{ Improve = $improve; Random = $random; Reason = "size_or_regime" }
+        return [pscustomobject]@{ Improve = @(); Random = @(); Reason = "sizing_frozen" }
     }
 
     if ($spec.Kind -eq "stop" -or $spec.Kind -eq "target") {
@@ -718,8 +781,9 @@ function Get-LearningCandidatePairs($cfg, $samples, [string]$name, [double]$befo
             $candR = Invoke-LearningReplay $s $bars $name $after $cfg
             $randR = Invoke-LearningReplay $s $bars $name $randVal $cfg
             if ($null -eq $baseR -or $null -eq $candR -or $null -eq $randR) { continue }
-            $improve += [pscustomobject]@{ A = [double]$candR; B = [double]$baseR }
-            $random += [pscustomobject]@{ A = [double]$candR; B = [double]$randR }
+            if ([Math]::Abs(([double]$candR) - ([double]$baseR)) -lt 1e-9) { continue }
+            $improve += [pscustomobject]@{ A = [double]$candR; B = [double]$baseR; Side = [string]$s.Side }
+            $random += [pscustomobject]@{ A = [double]$candR; B = [double]$randR; Side = [string]$s.Side }
         }
         $reason = if ($improve.Count -eq 0) { "no_path_data" } else { "replay" }
         return [pscustomobject]@{ Improve = $improve; Random = $random; Reason = $reason }
@@ -861,8 +925,7 @@ function Save-LearningOverlayParam([string]$name, $value) {
 function Apply-LearningOverlay($cfg) {
     if ($null -eq $cfg) { return $cfg }
     $mode = Get-LearningMode $cfg
-    $paper = $true
-    if ($null -ne $cfg.paper_trading) { $paper = [bool]$cfg.paper_trading }
+    $paper = Test-LearningPaperOn $cfg
     if ($mode -ne "live" -or -not $paper) {
         Set-LearningRuntimeDefaults $cfg
         return $cfg
@@ -900,8 +963,7 @@ function Set-LearningRuntimeDefaults($cfg) {
     if (Get-Command Set-ScreenerScoreWeights -ErrorAction SilentlyContinue) {
         $weights = @{}
         $mode = Get-LearningMode $cfg
-        $paper = $true
-        if ($cfg -and $null -ne $cfg.paper_trading) { $paper = [bool]$cfg.paper_trading }
+        $paper = Test-LearningPaperOn $cfg
         if ($mode -eq "live" -and $paper) {
             $overlay = Read-LearningOverlay
             if ($overlay.params) {
@@ -916,49 +978,67 @@ function Set-LearningRuntimeDefaults($cfg) {
     }
 }
 
+function Get-LearningLockMap($state) {
+    $map = @{}
+    if ($null -eq $state -or $null -eq $state.locks) { return $map }
+    if ($state.locks -is [hashtable]) {
+        foreach ($k in @($state.locks.Keys)) { $map[[string]$k] = [int]$state.locks[$k] }
+        return $map
+    }
+    foreach ($p in @($state.locks.PSObject.Properties)) {
+        if ($p.Name -in @("Count", "Keys", "Values", "IsFixedSize", "IsReadOnly", "IsSynchronized", "SyncRoot")) { continue }
+        try { $map[[string]$p.Name] = [int]$p.Value } catch {}
+    }
+    return $map
+}
+
 function Invoke-LearningRollback($cfg, $samples, $state, [string]$mode) {
     $active = $state.active_change
+    $script:LearningRolledBackParam = $null
     if ($null -eq $active) { return $state }
     $appliedIds = @($active.sample_ids_at_apply)
     $newOnes = @($samples | Where-Object { $appliedIds -notcontains $_.Id })
-    if ($newOnes.Count -lt $script:LearningRollbackN) { return $state }
-    $watch = @($newOnes | Select-Object -First $script:LearningRollbackN)
-    $meanNow = Get-LearningMean @($watch | ForEach-Object { $_.R })
-    $baseline = [double]$active.baseline_mean_r
-    if ($null -eq $meanNow) { return $state }
-    if ($meanNow -lt $baseline) {
+    $pairs = Get-LearningCandidatePairs $cfg $newOnes ([string]$active.param) ([double]$active.before) ([double]$active.after)
+    $affected = @($pairs.Improve)
+    if ($affected.Count -lt $script:LearningRollbackN) { return $state }
+    $watch = @($affected | Select-Object -First $script:LearningRollbackN)
+    $meanNew = Get-LearningMean @($watch | ForEach-Object { $_.A })
+    $meanOld = Get-LearningMean @($watch | ForEach-Object { $_.B })
+    if ($null -eq $meanNew -or $null -eq $meanOld) { return $state }
+    if ($meanNew -lt $meanOld) {
         $before = $active.after
         $after = $active.before
-        if ($mode -eq "live") {
+        if ($mode -eq "live" -and (Test-LearningPaperOn $cfg)) {
             Save-LearningOverlayParam ([string]$active.param) $after
-            # If the reverted value equals the shipped base, drop the key so the overlay stays a diff.
             $spec = Get-LearningTunable ([string]$active.param)
             if ($spec -and [Math]::Abs(([double]$after) - [double]$spec.Base) -lt 1e-9) {
                 Save-LearningOverlayParam ([string]$active.param) $null
             }
         }
         $evidence = [pscustomobject]@{
-            N = $watch.Count; MeanCandidate = $meanNow; MeanBaseline = $baseline; MeanRandom = $null
-            Diff = ($meanNow - $baseline); CiLo = $null; CiHi = $null; RandomDiff = $null; BeatRandom = $false
+            N = $watch.Count; MeanCandidate = $meanNew; MeanBaseline = $meanOld; MeanRandom = $null
+            Diff = ($meanNew - $meanOld); CiLo = $null; CiHi = $null; RandomDiff = $null; BeatRandom = $false
         }
         $move = [pscustomobject]@{ Name = $active.param; Before = $before; After = $after }
-        Write-LearningEvalLedger $mode $move $evidence "rolled_back" ("underperformed baseline over next {0} trades" -f $script:LearningRollbackN)
-        if ($mode -eq "live") {
+        Write-LearningEvalLedger $mode $move $evidence "rolled_back" ("replay of old and new on the same {0} affected trades: new mean R {1:F3} < old {2:F3}" -f $watch.Count, $meanNew, $meanOld)
+        if ($mode -eq "live" -and (Test-LearningPaperOn $cfg)) {
             $dedupe = "LEARNING_CHANGE_ROLLED_BACK:{0}:{1}" -f $active.param, $active.applied_at
             Write-LearningAlert "LEARNING_CHANGE_ROLLED_BACK" $dedupe @{
                 param = $active.param
                 before = $before
                 after = $after
-                baseline_mean_r = $baseline
-                watch_mean_r = $meanNow
+                old_mean_r = $meanOld
+                new_mean_r = $meanNew
                 n = $watch.Count
-                reason = "rollback"
+                reason = "rollback_replay"
             }
-            Write-Host ("  [LEARN] rolled back {0}: {1} -> {2} (next {3} mean R {4:F3} < baseline {5:F3})" -f $active.param, $before, $after, $watch.Count, $meanNow, $baseline) -ForegroundColor Yellow
-        } else {
-            Write-Host ("  [LEARN][SHADOW] would roll back {0}" -f $active.param) -ForegroundColor DarkCyan
         }
+        $locks = Get-LearningLockMap $state
+        $locks[[string]$active.param] = $script:LearningLockCloses
+        $state | Add-Member -NotePropertyName locks -NotePropertyValue $locks -Force
+        $script:LearningRolledBackParam = [string]$active.param
         $state.active_change = $null
+        Write-Host ("  [LEARN] rolled back {0}: replay new {1:F3}R < old {2:F3}R on {3} affected trades" -f $active.param, $meanNew, $meanOld, $watch.Count) -ForegroundColor Yellow
     } else {
         Write-LearningLedger ([ordered]@{
             ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -968,24 +1048,62 @@ function Invoke-LearningRollback($cfg, $samples, $state, [string]$mode) {
             param = $active.param
             before = $active.before
             after = $active.after
-            evidence = [ordered]@{ n = $watch.Count; mean_candidate = $meanNow; mean_baseline = $baseline }
-            reason = "held_after_rollback_window"
+            evidence = [ordered]@{ n = $watch.Count; mean_candidate = $meanNew; mean_baseline = $meanOld }
+            reason = "replay_not_worse"
         })
         $state.active_change = $null
     }
     return $state
 }
 
+function Write-LearningModeInvalid($decision) {
+    $raw = [string]$decision.Raw
+    $dedupe = "LEARNING_MODE_INVALID:{0}:{1}" -f (Get-LearningEtDate), $raw
+    Write-LearningAlert "LEARNING_MODE_INVALID" $dedupe @{
+        raw = $raw
+        resolved = "off"
+        reason = "learning_mode must be the exact string live or shadow"
+    }
+    Write-LearningLedger ([ordered]@{
+        ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        et_date = Get-LearningEtDate
+        event = "mode_invalid"
+        learning_mode = "off"
+        param = $null
+        before = $null
+        after = $null
+        evidence = [ordered]@{ raw = $raw }
+        reason = "invalid_learning_mode_resolved_off"
+    })
+}
+
 function Invoke-LearningCycle($cfg, $state, $samples = $null) {
-    $mode = Get-LearningMode $cfg
+    $decision = Get-LearningModeDecision $cfg
+    if ($decision.Invalid) { Write-LearningModeInvalid $decision }
+    $mode = $decision.Mode
     if ($mode -eq "off") { return $cfg }
     if ($null -eq $samples) { $samples = @(Get-LearningSamples) }
     $learnState = Read-LearningState
+    if ($null -eq $learnState.rules_version -or [int]$learnState.rules_version -ne $script:LearningRulesVersion) {
+        $learnState | Add-Member -NotePropertyName rules_version -NotePropertyValue $script:LearningRulesVersion -Force
+        $learnState | Add-Member -NotePropertyName eval_counts -NotePropertyValue @{} -Force
+        $learnState.processed_ids = @()
+    }
     $processed = @($learnState.processed_ids | ForEach-Object { [string]$_ })
     $ids = @($samples | ForEach-Object { [string]$_.Id })
     $newIds = @($ids | Where-Object { $processed -notcontains $_ })
 
     $learnState = Invoke-LearningRollback $cfg $samples $learnState $mode
+    $rolled = $script:LearningRolledBackParam
+
+    # Decrement locks by the number of new qualifying closes.
+    $locks = Get-LearningLockMap $learnState
+    if ($newIds.Count -gt 0 -and $locks.Count -gt 0) {
+        foreach ($k in @($locks.Keys)) {
+            $locks[$k] = [Math]::Max(0, [int]$locks[$k] - $newIds.Count)
+        }
+        $learnState | Add-Member -NotePropertyName locks -NotePropertyValue $locks -Force
+    }
 
     if ($newIds.Count -eq 0) {
         $learnState.processed_ids = $ids
@@ -1018,11 +1136,33 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
     $moves = @(Get-LearningProposedMoves $cfg $overlay)
     $best = $null
     $bestEvidence = $null
+    $evalCounts = @{}
+    if ($learnState.eval_counts) {
+        foreach ($p in @($learnState.eval_counts.PSObject.Properties)) { $evalCounts[$p.Name] = [int]$p.Value }
+    }
+    $locks = Get-LearningLockMap $learnState
     foreach ($move in $moves) {
+        if ($rolled -and $move.Name -eq $rolled) {
+            Write-LearningEvalLedger $mode $move ([pscustomobject]@{ N = 0; MeanCandidate = $null; MeanBaseline = $null; MeanRandom = $null; Diff = $null; CiLo = $null; CiHi = $null; RandomDiff = $null; BeatRandom = $false }) "rejected" "rollback_same_cycle"
+            continue
+        }
+        if ($locks.ContainsKey($move.Name) -and [int]$locks[$move.Name] -gt 0) {
+            Write-LearningEvalLedger $mode $move ([pscustomobject]@{ N = 0; MeanCandidate = $null; MeanBaseline = $null; MeanRandom = $null; Diff = $null; CiLo = $null; CiHi = $null; RandomDiff = $null; BeatRandom = $false }) "rejected" "locked_after_rollback"
+            continue
+        }
         $pairs = Get-LearningCandidatePairs $cfg $samples $move.Name $move.Before $move.After
-        $evidence = Test-LearningEvidenceBar $pairs.Improve $pairs.Random $script:LearningMinSample $script:LearningBootstrap $script:LearningSeed
+        $affectedN = @($pairs.Improve).Count
+        $prev = 0
+        if ($evalCounts.ContainsKey($move.Name)) { $prev = [int]$evalCounts[$move.Name] }
+        if ($affectedN -lt $script:LearningMinSample -or ($affectedN - $prev) -lt $script:LearningEvalEvery) {
+            $evidence = [pscustomobject]@{ Pass = $false; Reason = "awaiting_30_new_affected"; N = $affectedN; MeanCandidate = $null; MeanBaseline = $null; MeanRandom = $null; Diff = $null; CiLo = $null; CiHi = $null; RandomDiff = $null; BeatRandom = $false }
+            Write-LearningEvalLedger $mode $move $evidence "rejected" $(if ($pairs.Reason -eq "no_path_data") { "no_path_data" } else { "awaiting_30_new_affected" })
+            continue
+        }
+        $evalCounts[$move.Name] = $affectedN
+        $evidence = Test-LearningEvidenceBySide $pairs.Improve $pairs.Random $script:LearningMinSample $script:LearningBootstrap $script:LearningSeed
         $reason = $evidence.Reason
-        if (-not $evidence.Pass -and $pairs.Reason -eq "no_path_data") { $reason = "no_path_data" }
+        if (-not $evidence.Pass -and $pairs.Reason -in @("no_path_data", "loosening_not_learnable", "sizing_frozen")) { $reason = $pairs.Reason }
         if ($evidence.Pass) {
             Write-LearningEvalLedger $mode $move $evidence "evaluated" "passed"
             if ($null -eq $best -or ([double]$evidence.Diff -gt [double]$bestEvidence.Diff)) {
@@ -1033,11 +1173,10 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
             Write-LearningEvalLedger $mode $move $evidence "rejected" $reason
         }
     }
+    $learnState | Add-Member -NotePropertyName eval_counts -NotePropertyValue $evalCounts -Force
 
     if ($null -ne $best) {
-        $paper = $true
-        if ($null -ne $cfg.paper_trading) { $paper = [bool]$cfg.paper_trading }
-        $baselineMean = Get-LearningMean @($samples | ForEach-Object { $_.R })
+        $paper = Test-LearningPaperOn $cfg
         if ($mode -eq "live" -and $paper) {
             Save-LearningOverlayParam $best.Name $best.After
             Write-LearningEvalLedger $mode $best $bestEvidence "applied" "passed_evidence_bar"
@@ -1058,7 +1197,6 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
                 before = $best.Before
                 after = $best.After
                 applied_at = $appliedAt
-                baseline_mean_r = $baselineMean
                 sample_ids_at_apply = $ids
             }
             Write-Host ("  [LEARN] applied {0}: {1} -> {2} (n={3}, diff={4:F3}R)" -f $best.Name, $best.Before, $best.After, $bestEvidence.N, $bestEvidence.Diff) -ForegroundColor Cyan
