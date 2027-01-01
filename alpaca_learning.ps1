@@ -517,12 +517,109 @@ function ConvertTo-LearningCanonicalId([string]$id) {
     return ("{0}|{1}|{2}|{3}" -f $parts[0], $parts[1], $stamp, $parts[3])
 }
 
+function Test-LearningHasZone([string]$text) {
+    return ($text -match '(Z|[+-]\d{2}:?\d{2})\s*$')
+}
+
+# Journal timestamps and the PR #29 processed ids are UTC even when the string
+# has no zone. Parsing those as local time shifts them by the machine offset
+# (7 hours in PDT, 8 hours in PST).
 function ConvertTo-LearningUtc($value) {
     if ($null -eq $value -or [string]$value -eq "") { return $null }
     try {
-        if (Get-Command _Journal-AsUtc -ErrorAction SilentlyContinue) { return (_Journal-AsUtc $value) }
-    } catch {}
-    try { return ([datetime]::Parse([string]$value)).ToUniversalTime() } catch { return $null }
+        if ($value -is [datetime]) {
+            $dt = [datetime]$value
+            if ($dt.Kind -eq [DateTimeKind]::Utc) { return $dt }
+            if ($dt.Kind -eq [DateTimeKind]::Local) { return $dt.ToUniversalTime() }
+            return [datetime]::SpecifyKind($dt, [DateTimeKind]::Utc)
+        }
+        $text = ([string]$value).Trim()
+        $styles = [System.Globalization.DateTimeStyles]::AllowWhiteSpaces
+        if (Test-LearningHasZone $text) {
+            $styles = $styles -bor [System.Globalization.DateTimeStyles]::RoundtripKind
+            return ([datetime]::Parse($text, [System.Globalization.CultureInfo]::InvariantCulture, $styles)).ToUniversalTime()
+        }
+        $styles = $styles -bor [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
+        return [datetime]::Parse($text, [System.Globalization.CultureInfo]::InvariantCulture, $styles)
+    } catch { return $null }
+}
+
+function Get-LearningPacificZone {
+    try { return [System.TimeZoneInfo]::FindSystemTimeZoneById("America/Los_Angeles") }
+    catch { return [System.TimeZoneInfo]::FindSystemTimeZoneById("Pacific Standard Time") }
+}
+
+# PR #31 wrote timezone-less UTC clocks through ToUniversalTime() on the
+# America/Los_Angeles box, so the stored Z time is the UTC clock plus the
+# Pacific offset. Undo that only when the result matches a real trade id.
+function ConvertFrom-LearningPacificShift([string]$id) {
+    $parts = @([string]$id -split '\|')
+    if ($parts.Count -lt 3) { return $null }
+    $zone = Get-LearningPacificZone
+    $fix = {
+        param($stamp)
+        if (-not (Test-LearningHasZone ([string]$stamp))) { return $null }
+        $utc = ConvertTo-LearningUtc $stamp
+        if ($null -eq $utc) { return $null }
+        $local = [System.TimeZoneInfo]::ConvertTimeFromUtc($utc, $zone)
+        return [datetime]::SpecifyKind($local, [DateTimeKind]::Utc).ToString("yyyy-MM-ddTHH:mm:ssZ")
+    }
+    $opened = & $fix $parts[2]
+    if (-not $opened) { return $null }
+    if ($parts[0] -eq "journal" -and $parts.Count -ge 4) {
+        $closed = & $fix $parts[3]
+        if (-not $closed) { return $null }
+        return ("journal|{0}|{1}|{2}" -f $parts[1], $opened, $closed)
+    }
+    if ($parts.Count -ge 4) {
+        return ("{0}|{1}|{2}|{3}" -f $parts[0], $parts[1], $opened, $parts[3])
+    }
+    return $null
+}
+
+function Get-LearningKnownTradeIds {
+    $ids = New-Object System.Collections.Generic.List[string]
+    $journal = Read-LearningJson $script:LearningJournalPath
+    if ($journal) {
+        foreach ($row in @($journal.closed)) {
+            if ($null -eq $row -or -not $row.symbol) { continue }
+            $ids.Add(("journal|{0}|{1}|{2}" -f $row.symbol, (ConvertTo-LearningIdStamp $row.opened_at), (ConvertTo-LearningIdStamp $row.closed_at)))
+        }
+    }
+    $state = Read-LearningJson $script:LearningBotStatePath
+    if ($state) {
+        foreach ($pair in @(
+            @{ Rows = $state.aggr_shadow_closed; Source = "dry_shadow" },
+            @{ Rows = $state.aggr_short_shadow_closed; Source = "short_shadow" }
+        )) {
+            foreach ($sh in @($pair.Rows)) {
+                if ($null -eq $sh) { continue }
+                $sym = if ($sh.sym) { $sh.sym } else { $sh.symbol }
+                $ids.Add(("{0}|{1}|{2}|{3}" -f $pair.Source, $sym, (ConvertTo-LearningIdStamp $sh.opened_at), $sh.exit_reason))
+            }
+        }
+    }
+    return @($ids | Select-Object -Unique)
+}
+
+function Repair-LearningProcessedIds($processedIds) {
+    $known = @{}
+    foreach ($id in @(Get-LearningKnownTradeIds)) { $known[$id] = $true }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($raw in @($processedIds)) {
+        $canon = ConvertTo-LearningCanonicalId ([string]$raw)
+        if ($known.ContainsKey($canon)) {
+            if (-not $out.Contains($canon)) { $out.Add($canon) }
+            continue
+        }
+        $undone = ConvertFrom-LearningPacificShift $canon
+        if ($undone -and $known.ContainsKey($undone)) {
+            if (-not $out.Contains($undone)) { $out.Add($undone) }
+            continue
+        }
+        if ($canon -and -not $out.Contains($canon)) { $out.Add($canon) }
+    }
+    return @($out)
 }
 
 function New-LearningSample {
@@ -1127,7 +1224,8 @@ function Invoke-LearningCycle($cfg, $state, $samples = $null) {
     if ($mode -eq "off") { return $cfg }
     if ($null -eq $samples) { $samples = @(Get-LearningSamples) }
     $learnState = Update-LearningStateSchema (Read-LearningState)
-    $processed = @($learnState.processed_ids | ForEach-Object { ConvertTo-LearningCanonicalId ([string]$_) })
+    $processed = @(Repair-LearningProcessedIds $learnState.processed_ids)
+    $learnState.processed_ids = $processed
     $ids = @($samples | ForEach-Object { ConvertTo-LearningCanonicalId ([string]$_.Id) })
     $newIds = @($ids | Where-Object { $processed -notcontains $_ })
 
